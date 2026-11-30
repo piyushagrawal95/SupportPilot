@@ -57,8 +57,8 @@ def get_settings(_: dict = Depends(get_current_staff)):
         "team": [dict(m) for m in team],
         "stripe": {
             "status": stripe_status,
-            "mode": "test",
-            "key_prefix": "sk_test_••••••••••••",
+            "mode": "test" if app_settings.stripe_secret_key.startswith(("sk_test_","rk_test_")) else "live",
+            "key_prefix": f"{app_settings.stripe_secret_key[:8]}••••••••••••",
             "error": stripe_error,
         },
     }

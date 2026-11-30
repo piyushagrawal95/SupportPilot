@@ -22,4 +22,14 @@ class Settings(BaseSettings):
     cloudnotes_frontend_url: str = "http://localhost:5173"
     cors_origins: str = "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174,http://localhost:3000"
 
-settings = Settings()
+def assert_stripe_test_key(key:str) -> None:
+    #Agar key galat h to app start hi na ho
+    if not key.startswith(("sk_test_","rk_test_")):
+        raise RuntimeError(
+            "STRIPE_SECRET_KEY must be a Stripe TEST key. Live keys are refused"
+        )
+
+
+settings=Settings()
+assert_stripe_test_key(settings.stripe_secret_key)
+
