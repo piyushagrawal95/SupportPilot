@@ -23,10 +23,15 @@ async def lifespan(app:FastAPI):
 
 app=FastAPI(title="CloudNotes API",lifespan=lifespan)
 
-origins = set(filter(None, [settings.frontend_url] + [o.strip() for o in settings.cors_origins.split(",") if o.strip()]))
+origins = sorted({
+    o.strip().rstrip("/")
+    for o in ([settings.frontend_url] + settings.cors_origins.split(","))
+    if o and o.strip()
+})
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=list(origins),
+    allow_origins=origins,
+    allow_origin_regex=r"^https://(support-pilot|cloudnotes)(-[a-z0-9-]+)?\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

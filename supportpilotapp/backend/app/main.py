@@ -69,15 +69,20 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="SupportPilot AI", lifespan=lifespan)
 
-# CORS middleware with dynamic origins from config (Bug 38 fix)
-origins = set(filter(None, [
-    settings.frontend_url,
-    settings.cloudnotes_frontend_url,
-] + [o.strip() for o in settings.cors_origins.split(",") if o.strip()]))
+# CORS middleware with dynamic origins from config (stripped of trailing slashes)
+origins = sorted({
+    o.strip().rstrip("/")
+    for o in (
+        [settings.frontend_url, settings.cloudnotes_frontend_url, "https://support-pilot-theta.vercel.app"]
+        + settings.cors_origins.split(",")
+    )
+    if o and o.strip()
+})
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=list(origins),
+    allow_origins=origins,
+    allow_origin_regex=r"^https://(support-pilot|cloudnotes)(-[a-z0-9-]+)?\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

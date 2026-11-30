@@ -590,3 +590,16 @@ def test_live_release_endpoint_clears_assigned_agent(mocker):
     res = client.post("/api/live/77/release", headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 200
     assert res.json()["status"] == "needs_human"
+
+
+def test_cors_preflight_allows_vercel_origin():
+    res = client.options(
+        "/api/auth/register-staff",
+        headers={
+            "Origin": "https://support-pilot-theta.vercel.app",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert res.status_code == 200
+    assert res.headers.get("access-control-allow-origin") == "https://support-pilot-theta.vercel.app"
