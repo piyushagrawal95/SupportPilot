@@ -1,6 +1,6 @@
 /**
  * Attaches an IntersectionObserver + MutationObserver to reveal CloudNotes sections,
- * product cards, pricing tiers, FAQs, and note cards smoothly as the user scrolls.
+ * product cards, pricing tiers, FAQs, and note cards smoothly every time the user scrolls.
  */
 export function initCloudNotesScrollReveal() {
   const SELECTOR =
@@ -15,13 +15,14 @@ export function initCloudNotesScrollReveal() {
           for (const entry of entries) {
             if (entry.isIntersecting) {
               entry.target.classList.add("is-visible");
-              io.unobserve(entry.target);
+            } else {
+              entry.target.classList.remove("is-visible");
             }
           }
         },
         {
-          threshold: 0.08,
-          rootMargin: "0px 0px -30px 0px",
+          threshold: 0.01,
+          rootMargin: "0px 0px -12px 0px",
         }
       )
     : null;
@@ -42,12 +43,7 @@ export function initCloudNotesScrollReveal() {
       return;
     }
 
-    const rect = el.getBoundingClientRect();
-    if (rect.top < window.innerHeight - 20 && rect.bottom > 0) {
-      requestAnimationFrame(() => el.classList.add("is-visible"));
-    } else {
-      io.observe(el);
-    }
+    io.observe(el);
   };
 
   const scan = () => {
