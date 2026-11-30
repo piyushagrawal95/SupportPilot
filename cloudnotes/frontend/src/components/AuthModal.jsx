@@ -1,23 +1,39 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { Turnstile } from "@marsidev/react-turnstile";
 import { supabase } from "../supabase";
 import PasswordChecklist from "./PasswordChecklist";
 import { checkPasswordRules, PASSWORD_POLICY_MESSAGE } from "../utils/passwordRules";
+
+const TURNSTILE_SITE_KEY =
+  import.meta.env.VITE_TURNSTILE_SITE_KEY || import.meta.env.VITE_TURNSTILE_SECRET_KEY || "";
 
 export default function AuthModal({ isOpen, onClose, initialMode = "login", recovery, onRecovered }) {
   const [mode, setMode] = useState(initialMode); // "login" | "signup" | "forgot"
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState(null);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
+  const turnstileRef = useRef(null);
 
   const enforceStrongPassword = recovery || mode === "signup";
   const passwordValid = checkPasswordRules(password).isValid;
 
+  const resetCaptcha = () => {
+    setCaptchaToken(null);
+    turnstileRef.current?.reset?.();
+  };
+
   useEffect(() => {
     setMode(initialMode);
     setMsg(null);
+    resetCaptcha();
   }, [initialMode, isOpen]);
+
+  useEffect(() => {
+    resetCaptcha();
+  }, [mode]);
 
   if (!isOpen) return null;
 
@@ -47,6 +63,13 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
       });
       return;
     }
+    if (TURNSTILE_SITE_KEY && !recovery && !captchaToken) {
+      setMsg({
+        ok: false,
+        text: "Please complete the CAPTCHA verification first.",
+      });
+      return;
+    }
     setBusy(true);
     setMsg(null);
     let error;
@@ -59,19 +82,28 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
         setTimeout(() => onClose(), 1500);
       }
     } else if (mode === "signup") {
-      ({ error } = await supabase.auth.signUp({ email, password }));
+      ({ error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: captchaToken ? { captchaToken } : undefined,
+      }));
       if (!error) {
         setMsg({ ok: true, text: "If you are new, a new confirmation link has been sent to your email.If you already have an account, please sign in." });
       }
     } else if (mode === "forgot") {
       ({ error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: window.location.origin,
+        ...(captchaToken ? { captchaToken } : {}),
       }));
       if (!error) {
         setMsg({ ok: true, text: "If that email has an account, password recovery instructions are on the way." });
       }
     } else {
-      ({ error } = await supabase.auth.signInWithPassword({ email, password }));
+      ({ error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+        options: captchaToken ? { captchaToken } : undefined,
+      }));
       if (!error) {
         onClose();
       }
@@ -79,6 +111,9 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
 
     if (error) {
       setMsg({ ok: false, text: error.message });
+    }
+    if (!recovery) {
+      resetCaptcha();
     }
     setBusy(false);
   }
@@ -248,9 +283,28 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
             </div>
           )}
 
+          {TURNSTILE_SITE_KEY && !recovery && (
+            <div className="flex justify-center pt-1">
+              <Turnstile
+                ref={turnstileRef}
+                siteKey={TURNSTILE_SITE_KEY}
+                onSuccess={(token) => setCaptchaToken(token)}
+                onExpire={() => setCaptchaToken(null)}
+                onError={() => {
+                  setCaptchaToken(null);
+                  setMsg({
+                    ok: false,
+                    text: "CAPTCHA could not load. Please verify Cloudflare Turnstile allowed hostnames include this domain.",
+                  });
+                }}
+                options={{ theme: "light" }}
+              />
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || (Boolean(TURNSTILE_SITE_KEY) && !recovery && !captchaToken)}
             className="w-full rounded-xl bg-accent py-3 px-4 font-bold text-white text-sm hover:bg-accent-dark transition disabled:opacity-50 shadow-md shadow-accent/25 hover:scale-[1.01] active:scale-[0.99]"
           >
             {busy

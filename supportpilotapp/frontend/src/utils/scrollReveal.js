@@ -1,6 +1,6 @@
 /**
  * Attaches an IntersectionObserver + MutationObserver to reveal cards, sections,
- * and data rows with a smooth slide-up + fade-in animation as the user scrolls.
+ * and data rows with a smooth slide-up + fade-in animation every time the user scrolls.
  */
 export function initScrollReveal(rootEl) {
   if (!rootEl) return () => {};
@@ -17,14 +17,15 @@ export function initScrollReveal(rootEl) {
           for (const entry of entries) {
             if (entry.isIntersecting) {
               entry.target.classList.add("is-visible");
-              io.unobserve(entry.target);
+            } else {
+              entry.target.classList.remove("is-visible");
             }
           }
         },
         {
           root: rootEl,
-          threshold: 0.04,
-          rootMargin: "0px 0px -16px 0px",
+          threshold: 0.01,
+          rootMargin: "0px 0px -12px 0px",
         }
       )
     : null;
@@ -45,14 +46,7 @@ export function initScrollReveal(rootEl) {
       return;
     }
 
-    // Check if already inside the scroll container viewport on initial render
-    const rootRect = rootEl.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    if (elRect.top < rootRect.bottom - 10 && elRect.bottom > rootRect.top) {
-      requestAnimationFrame(() => el.classList.add("is-visible"));
-    } else {
-      io.observe(el);
-    }
+    io.observe(el);
   };
 
   const scan = () => {
