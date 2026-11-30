@@ -40,6 +40,19 @@ export default function ChatWidget({ session }) {
   const [unreadCount, setUnreadCount] = useState(0);
   const endRef = useRef(null);
   const sendingRef = useRef(false);
+  const restoredForUserRef = useRef(null);
+
+  const storageKey = session?.user?.id ? `cloudnotes_active_ticket_${session.user.id}` : null;
+
+  const persistTicketId = (tid) => {
+    setTicketId(tid);
+    if (!storageKey) return;
+    if (tid) {
+      localStorage.setItem(storageKey, String(tid));
+    } else {
+      localStorage.removeItem(storageKey);
+    }
+  };
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
@@ -52,17 +65,100 @@ export default function ChatWidget({ session }) {
     }
   }, [open]);
 
-  // Logout ho jaye to chat saaf, taaki agla login purani chat na dekhe
+  // Logout ho jaye to chat saaf; login / refresh par active ticket & history restore karo
   useEffect(() => {
     if (!session) {
+      restoredForUserRef.current = null;
       setTicketId(null);
       setMessages([GREETING]);
       setLastMsgId(0);
       setUnreadCount(0);
+      return;
     }
+
+    const uid = session.user?.id;
+    if (!uid || restoredForUserRef.current === uid) return;
+    restoredForUserRef.current = uid;
+
+    let cancelled = false;
+    async function restoreConversation() {
+      let tid = null;
+      const saved = localStorage.getItem(`cloudnotes_active_ticket_${uid}`);
+      if (saved && !Number.isNaN(Number(saved))) {
+        tid = Number(saved);
+      } else {
+        try {
+          const activeRes = await fetch(`${API}/chat/active`, {
+            headers: { Authorization: `Bearer ${session.access_token}` },
+          });
+          if (activeRes.ok) {
+            const activeData = await activeRes.json();
+            if (activeData?.ticket_id) {
+              tid = activeData.ticket_id;
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!tid || cancelled) return;
+
+      try {
+        const pollRes = await fetch(`${API}/chat/poll?ticket_id=${tid}&after_id=0`, {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        if (!pollRes.ok) {
+          if (pollRes.status === 404 || pollRes.status === 403) {
+            localStorage.removeItem(`cloudnotes_active_ticket_${uid}`);
+          }
+          return;
+        }
+        const data = await pollRes.json();
+        if (cancelled) return;
+
+        persistTicketId(tid);
+        const loaded = [GREETING];
+        let maxId = 0;
+        const statusBadge = STATUS_LABEL[data.status];
+        const msgs = data.messages || [];
+        msgs.forEach((m, idx) => {
+          if (m.id > maxId) maxId = m.id;
+          const isLast = idx === msgs.length - 1;
+          if (m.sender === "customer") {
+            loaded.push({ id: m.id, from: "you", text: m.content });
+          } else if (m.sender === "agent") {
+            loaded.push({
+              id: m.id,
+              from: "agent",
+              agentName: data.agent_name || "Support Team",
+              text: m.content,
+            });
+          } else if (m.sender === "system") {
+            loaded.push({ id: m.id, from: "system", text: m.content });
+          } else {
+            loaded.push({
+              id: m.id,
+              from: "bot",
+              text: m.content,
+              badge: isLast ? statusBadge : undefined,
+            });
+          }
+        });
+        setMessages(loaded);
+        setLastMsgId(maxId);
+      } catch {
+        // ignore network restore failure
+      }
+    }
+
+    restoreConversation();
+    return () => {
+      cancelled = true;
+    };
   }, [session]);
 
-  // Polling for live human agent messages (Bug 26 fix: polls in background even when widget is closed)
+  // Polling for live human agent / approval / system updates
   useEffect(() => {
     if (!ticketId || !session) return;
 
@@ -83,8 +179,9 @@ export default function ChatWidget({ session }) {
 
         for (const m of data.messages) {
           if (m.id > maxId) maxId = m.id;
-          // Only append agent or system/ai messages (customer's own messages are added immediately in UI)
-          if (m.sender === "agent") {
+          if (m.sender === "customer") {
+            newItems.push({ id: m.id, from: "you", text: m.content });
+          } else if (m.sender === "agent") {
             newItems.push({
               id: m.id,
               from: "agent",
@@ -96,6 +193,7 @@ export default function ChatWidget({ session }) {
               id: m.id,
               from: m.sender === "system" ? "system" : "bot",
               text: m.content,
+              badge: m.sender === "ai" ? STATUS_LABEL[data.status] : undefined,
             });
           }
         }
@@ -113,9 +211,8 @@ export default function ChatWidget({ session }) {
             for (const item of newItems) {
               if (existingIds.has(item.id)) continue;
 
-              // Check if an existing message without ID matches this content (e.g. streamed bot message)
               const matchIdx = updated.findIndex(
-                (p) => !p.id && (p.from === item.from || (p.from === "bot" && item.from === "bot")) && p.text.trim() === item.text.trim()
+                (p) => !p.id && p.from === item.from && p.text.trim() === item.text.trim()
               );
 
               if (matchIdx !== -1) {
@@ -127,8 +224,8 @@ export default function ChatWidget({ session }) {
               }
             }
 
-            if (!open && toAppend.length > 0) {
-              setUnreadCount((c) => c + toAppend.length);
+            if (!open && toAppend.some((x) => x.from !== "you")) {
+              setUnreadCount((c) => c + toAppend.filter((x) => x.from !== "you").length);
             }
 
             return toAppend.length > 0 ? [...updated, ...toAppend] : updated;
@@ -185,7 +282,7 @@ export default function ChatWidget({ session }) {
         patchBot(() => ({ from: "bot", text: msg }));
       } else {
         await readStream(res, (ev) => {
-          if (ev.type === "ticket") setTicketId(ev.ticket_id);
+          if (ev.type === "ticket") persistTicketId(ev.ticket_id);
           else if (ev.type === "status") patchBot((msg) => ({ ...msg, note: ev.text }));
           else if (ev.type === "token") patchBot((msg) => ({ ...msg, note: null, text: msg.text + ev.text }));
           else if (ev.type === "done") {
@@ -246,7 +343,7 @@ export default function ChatWidget({ session }) {
               {ticketId && (
                 <button
                   onClick={() => {
-                    setTicketId(null);
+                    persistTicketId(null);
                     setMessages([GREETING]);
                     setLastMsgId(0);
                   }}

@@ -123,9 +123,10 @@ def get_ticket(ticket_id: int, _: dict = Depends(require_internal_or_staff)):
             from approvals a
             left join staff_users su on a.decided_by = su.id
             where a.ticket_id = %s
+               or (a.evidence->'linked_ticket_ids') @> to_jsonb(%s::int)
             order by a.id asc
             """,
-            (ticket_id,),
+            (ticket_id, ticket_id),
         ).fetchall()
 
         return {

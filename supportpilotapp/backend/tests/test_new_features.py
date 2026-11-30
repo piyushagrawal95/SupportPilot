@@ -44,15 +44,27 @@ def test_cancel_subscription_action_type_matches_constraint():
 
 
 def test_immediate_cancel_refund_failure_marks_action_failed(mocker):
-    """Bug 8 fix: If refund fails during immediate cancel, result must be failed, never falsely done."""
+    """Bug 8 fix + atomic cancel: If refund fails during immediate cancel, Stripe subscription is NOT cancelled and result is failed."""
     mock_sub = MagicMock()
     mock_sub.id = "sub_test_123"
     mocker.patch("stripe.Subscription.list", return_value=MagicMock(data=[mock_sub]))
-    mocker.patch("stripe.Subscription.cancel", return_value={"id": "sub_test_123"})
+    cancel_mock = mocker.patch("stripe.Subscription.cancel", return_value={"id": "sub_test_123"})
     mocker.patch("app.services.actions.execute_refund", return_value=ActionResult("failed", "Stripe charge already refunded"))
 
     mock_conn = MagicMock()
-    mock_conn.execute.return_value.fetchone.return_value = {"id": 101, "status": "pending", "stripe_ref": None}
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {"id": 101, "status": "pending", "stripe_ref": None},  # existing action lookup
+        {
+            "ai_enabled": True,
+            "watching_mode": False,
+            "auto_refund_limit_cents": 5000,
+            "daily_cap_cents": 50000,
+            "auto_refunds_paused": False,
+            "auto_mode": {"cancellation": True},
+        },  # settings for _switch_guard
+        None,  # no recent refund in 30d
+        {"total": 0},  # today's auto refunds
+    ]
     mock_pool = MagicMock()
     mock_pool.connection.return_value.__enter__.return_value = mock_conn
 
@@ -67,6 +79,7 @@ def test_immediate_cancel_refund_failure_marks_action_failed(mocker):
     )
     assert res.status == "failed"
     assert "refund could not be processed" in res.reason
+    cancel_mock.assert_not_called()
 
 
 # ----------------- 2. Failed Payment Action Constraint -----------------

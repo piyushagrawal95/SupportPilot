@@ -7,7 +7,6 @@ export default function ApproveTokenView({ token }) {
   const [approval, setApproval] = useState(null);
   const [error, setError] = useState(null);
   const [reason, setReason] = useState("");
-  const [approverEmail, setApproverEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [completed, setCompleted] = useState(null);
 
@@ -36,13 +35,20 @@ export default function ApproveTokenView({ token }) {
     }
     setSubmitting(true);
     try {
-      const res = await api.decideApprovalByToken(token, decision, reason, approverEmail || null);
-      setCompleted({
-        decision,
-        message: decision === "approved"
-          ? "Action approved and executed successfully! The customer and system audit logs have been updated."
-          : "Action rejected. The request has been flagged for human review.",
-      });
+      const res = await api.decideApprovalByToken(token, decision, reason);
+      if (decision === "approved" && res && res.ok === false) {
+        setCompleted({
+          decision: "failed",
+          message: `Approval could not be executed (${res.error || "billing state changed"}). The ticket has been transferred to our support team for manual follow-up.`,
+        });
+      } else {
+        setCompleted({
+          decision,
+          message: decision === "approved"
+            ? "Action approved and executed successfully! The customer and system audit logs have been updated."
+            : "Action rejected. The request has been flagged for human review.",
+        });
+      }
     } catch (err) {
       alert(err.message || "Failed to submit approval decision.");
     } finally {
@@ -155,18 +161,12 @@ export default function ApproveTokenView({ token }) {
 
         {/* Form Inputs */}
         <div className="space-y-3 mb-6">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Approver Email (Optional, defaults to assigned approver)
-            </label>
-            <input
-              type="email"
-              value={approverEmail}
-              onChange={(e) => setApproverEmail(e.target.value)}
-              placeholder="e.g. anita@cloudnotes.com"
-              className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"
-            />
-          </div>
+          {approval.token_approver_email && (
+            <div className="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800 text-xs text-slate-300 flex items-center justify-between">
+              <span className="text-slate-400">Authorized Approver</span>
+              <span className="font-mono font-medium text-indigo-300">{approval.token_approver_email}</span>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">

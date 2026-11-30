@@ -1,0 +1,65 @@
+import sys
+import pathlib
+import time
+from unittest.mock import MagicMock
+import pytest
+import stripe
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from app.main import app
+from app.auth import current_user
+from app import billing, chat as cn_chat
+
+app.dependency_overrides[current_user] = lambda: {"id": "11111111-1111-1111-1111-111111111111", "email": "priya@example.com"}
+client = TestClient(app)
+
+
+def test_billing_status_returns_502_on_stripe_error(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = {"stripe_customer_id": "cus_123"}
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch.object(billing, "pool", mock_pool)
+    mocker.patch("stripe.Subscription.list", side_effect=stripe.APIConnectionError("Stripe down"))
+
+    res = client.get("/status")
+    assert res.status_code == 502
+    assert "Free Tier" not in res.text
+
+
+def test_billing_status_includes_past_due_subscription(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = {"stripe_customer_id": "cus_123"}
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch.object(billing, "pool", mock_pool)
+
+    sub = MagicMock()
+    sub.status = "past_due"
+    sub.cancel_at_period_end = False
+    sub.current_period_end = 1800000000
+    mocker.patch("stripe.Subscription.list", return_value=MagicMock(data=[sub]))
+
+    res = client.get("/status")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["subscribed"] is True
+    assert data["past_due"] is True
+    assert data["billing_status"] == "past_due"
+
+
+def test_chat_rate_limiter_prunes_stale_entries(mocker):
+    mock_pool = MagicMock()
+    mock_pool.connection.side_effect = RuntimeError("No DB")
+    mocker.patch.object(cn_chat, "pool", mock_pool)
+
+    cn_chat._chat_history.clear()
+    cn_chat._chat_history["stale_user"] = [time.time() - 500]
+    cn_chat._last_cleanup_ts = 0.0
+
+    cn_chat._check_rate_limit("active_user")
+    assert "stale_user" not in cn_chat._chat_history
+    assert "active_user" in cn_chat._chat_history
+    cn_chat._chat_history.clear()

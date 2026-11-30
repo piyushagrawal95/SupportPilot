@@ -18,14 +18,34 @@ client = TestClient(app)
 
 # ----------------- Bug 1 & 2: Auth Registration Lockdown -----------------
 
-def test_register_staff_is_disabled():
-    res = client.post("/api/auth/register-staff", json={
-        "name": "Hacker",
-        "email": "hacker@evil.com",
+def test_register_staff_creates_agent_only_and_enforces_strong_password(mocker):
+    # Weak password rejected
+    res_weak = client.post("/api/auth/register-staff", json={
+        "name": "New Agent",
+        "email": "agent1@cloudnotes.com",
         "password": "password123",
     })
-    assert res.status_code == 403
-    assert "disabled" in res.json()["detail"].lower()
+    assert res_weak.status_code == 400
+
+    # Valid signup forces role='agent' regardless of extra payload fields
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        None,
+        {"id": 25, "auth_user_id": "22222222-2222-2222-2222-222222222222"},
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.api.auth.pool", mock_pool)
+
+    res = client.post("/api/auth/register-staff", json={
+        "name": "New Agent",
+        "email": "agent1@cloudnotes.com",
+        "password": "Password@123",
+        "role": "admin",
+    })
+    assert res.status_code == 200
+    assert res.json()["user"]["role"] == "agent"
+    assert res.json()["token"]
 
 
 def test_register_admin_blocked_when_admin_exists(mocker):
@@ -46,22 +66,37 @@ def test_register_admin_blocked_when_admin_exists(mocker):
 
 
 def test_register_admin_allows_bootstrap_when_zero_admins(mocker):
+    from app.core.config import settings as core_settings
+
     mock_conn = MagicMock()
-    # 1st fetchone: admin count = 0; 2nd fetchone: existing email = None; 3rd fetchone: insert returning
+    # 1st call: admin count = 0 -> rejected without internal key
+    mock_conn.execute.return_value.fetchone.return_value = {"cnt": 0}
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.api.auth.pool", mock_pool)
+
+    res_unauth = client.post("/api/auth/register-admin", json={
+        "name": "Attacker",
+        "email": "attacker@evil.com",
+        "password": "Password@123",
+    })
+    assert res_unauth.status_code == 403
+
+    # With valid X-Internal-Key, bootstrap succeeds
     mock_conn.execute.return_value.fetchone.side_effect = [
         {"cnt": 0},
         None,
         {"id": 1, "auth_user_id": "11111111-1111-1111-1111-111111111111"},
     ]
-    mock_pool = MagicMock()
-    mock_pool.connection.return_value.__enter__.return_value = mock_conn
-    mocker.patch("app.api.auth.pool", mock_pool)
-
-    res = client.post("/api/auth/register-admin", json={
-        "name": "Initial Admin",
-        "email": "first@cloudnotes.com",
-        "password": "Password@123",
-    })
+    res = client.post(
+        "/api/auth/register-admin",
+        headers={"X-Internal-Key": core_settings.internal_api_key},
+        json={
+            "name": "Initial Admin",
+            "email": "first@cloudnotes.com",
+            "password": "Password@123",
+        },
+    )
     assert res.status_code == 200
     assert res.json()["user"]["role"] == "admin"
 

@@ -18,6 +18,7 @@ import DecisionLogView from "./views/DecisionLogView";
 import ApproveTokenView from "./views/ApproveTokenView";
 import ResetPasswordView from "./views/ResetPasswordView";
 import { api } from "./api";
+import { initScrollReveal } from "./utils/scrollReveal";
 
 // Web Audio API beep sound for live chat notification
 function playHandoffChime() {
@@ -87,6 +88,12 @@ export default function App() {
   const [unreadTicketsCount, setUnreadTicketsCount] = useState(0);
   const prevQueueLenRef = useRef(0);
   const prevMaxTicketIdRef = useRef(0);
+  const mainScrollRef = useRef(null);
+
+  useEffect(() => {
+    if (!user || !mainScrollRef.current) return;
+    return initScrollReveal(mainScrollRef.current);
+  }, [user, activeTab]);
 
   // Auto-dismiss new ticket toast after 8 seconds
   useEffect(() => {
@@ -260,7 +267,7 @@ export default function App() {
           }}
         />
 
-        <main className="flex-1 overflow-y-auto">
+        <main ref={mainScrollRef} className="flex-1 overflow-y-auto">
           {activeTab === "overview" && (
             <OverviewView
               overview={overview}

@@ -35,7 +35,7 @@ class RegisterAdminRequest(BaseModel):
 class RegisterStaffRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     email: EmailStr
-    password: str = Field(min_length=6, max_length=100)
+    password: str = Field(min_length=8, max_length=100)
 
 class RoleUpgradeRequestIn(BaseModel):
     requested_role: Literal["approver", "admin", "viewer"]
@@ -155,6 +155,7 @@ def login(req: LoginRequest, request: Request):
 def register_admin(
     req: RegisterAdminRequest,
     authorization: str | None = Header(default=None),
+    x_internal_key: str | None = Header(default=None, alias="X-Internal-Key"),
 ):
     email = req.email.strip().lower()
     name = req.name.strip()
@@ -165,8 +166,15 @@ def register_admin(
         admin_count_row = conn.execute("select count(*) as cnt from staff_users where role = 'admin'").fetchone()
         admin_count = admin_count_row["cnt"] if admin_count_row else 0
 
-        # If at least one admin exists, require caller to be an authenticated admin
-        if admin_count > 0:
+        # Fresh DB bootstrap requires internal API key (or use scripts/setup_staff.py);
+        # once an admin exists, require an authenticated admin bearer token.
+        if admin_count == 0:
+            if not x_internal_key or not hmac.compare_digest(x_internal_key, settings.internal_api_key):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Public admin bootstrap is disabled. Use scripts/setup_staff.py or provide a valid internal key.",
+                )
+        else:
             if not authorization or not authorization.startswith("Bearer "):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -230,11 +238,57 @@ def register_admin(
         }
 
 @router.post("/register-staff")
-def register_staff():
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Public staff registration is disabled. Administrators can add team members under Settings -> Team.",
-    )
+def register_staff(req: RegisterStaffRequest):
+    """Allows new support team members to sign up strictly with the lowest-privilege 'agent' role.
+    Enforces strong password rules and ignores any external role specification."""
+    email = req.email.strip().lower()
+    name = req.name.strip()
+    validate_password_strength(req.password)
+    pw_hash = hash_password(req.password)
+    now = datetime.now(timezone.utc)
+
+    with pool.connection() as conn:
+        existing = conn.execute(
+            "select id from staff_users where lower(email) = %s",
+            (email,),
+        ).fetchone()
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="An account with this email already exists",
+            )
+
+        auth_id = uuid.uuid4()
+        row = conn.execute(
+            """
+            insert into staff_users (auth_user_id, email, name, role, availability, password_hash, last_seen_at)
+            values (%s, %s, %s, 'agent', 'away', %s, %s)
+            returning id, auth_user_id
+            """,
+            (auth_id, email, name, pw_hash, now),
+        ).fetchone()
+        user_id = row["id"]
+        auth_user_id = str(row["auth_user_id"])
+
+    token = create_access_token({
+        "id": user_id,
+        "auth_user_id": auth_user_id,
+        "email": email,
+        "name": name,
+        "role": "agent",
+        "availability": "away",
+    })
+
+    return {
+        "token": token,
+        "user": {
+            "id": user_id,
+            "email": email,
+            "name": name,
+            "role": "agent",
+            "availability": "away",
+        },
+    }
 
 @router.post("/role-request")
 def request_role_upgrade(
@@ -309,6 +363,7 @@ def forgot_password(req: ForgotPasswordRequest):
     email = req.email.strip().lower()
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    email_job = None
 
     with pool.connection() as conn:
         user = conn.execute("select id, email, name from staff_users where lower(email) = %s", (email,)).fetchone()
@@ -319,15 +374,19 @@ def forgot_password(req: ForgotPasswordRequest):
                 (token_hash, user["id"]),
             )
             reset_link = f"{settings.frontend_url}/reset-password?token={raw_token}"
-            emailer.send_once(
-                pool,
-                dedupe_key=f"staff_reset:{user['id']}:{int(datetime.now(timezone.utc).timestamp())}",
-                to_email=user["email"],
-                subject="SupportPilot Staff Password Reset Request",
-                text=f"Hello {user['name'] or 'Staff'},\n\nA password reset was requested for your SupportPilot account.\n"
-                     f"Click the link below to set a new password:\n{reset_link}\n\n"
-                     "This link will expire in 1 hour. If you did not request this, please ignore this email.",
-            )
+            email_job = {
+                "dedupe_key": f"staff_reset:{user['id']}:{int(datetime.now(timezone.utc).timestamp())}",
+                "to_email": user["email"],
+                "subject": "SupportPilot Staff Password Reset Request",
+                "text": (
+                    f"Hello {user['name'] or 'Staff'},\n\nA password reset was requested for your SupportPilot account.\n"
+                    f"Click the link below to set a new password:\n{reset_link}\n\n"
+                    "This link will expire in 1 hour. If you did not request this, please ignore this email."
+                ),
+            }
+
+    if email_job:
+        emailer.send_once(pool, **email_job)
 
     return {"ok": True, "message": "If this email is registered, a password reset link has been dispatched."}
 

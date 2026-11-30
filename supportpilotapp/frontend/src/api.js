@@ -20,10 +20,25 @@ export async function apiRequest(endpoint, options = {}) {
     ...options.headers,
   };
 
-  const res = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  const controller = new AbortController();
+  const timeoutMs = options.timeoutMs ?? 25000;
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${endpoint}`, {
+      ...options,
+      headers,
+      signal: options.signal || controller.signal,
+    });
+  } catch (err) {
+    if (err.name === "AbortError") {
+      throw new Error("Server timed out while responding. Please check that the SupportPilot backend is running (or wait a few seconds if hosted on free tier).");
+    }
+    throw new Error("Could not reach SupportPilot backend. Make sure the backend server is running.");
+  } finally {
+    clearTimeout(timeoutId);
+  }
 
   if (res.status === 401 && !endpoint.includes("/auth/login")) {
     setToken(null);
@@ -78,6 +93,7 @@ export const api = {
   // Live Queue & Chat
   getLiveQueue: () => apiRequest("/api/live/queue"),
   acceptLiveChat: (ticket_id) => apiRequest(`/api/live/${ticket_id}/accept`, { method: "POST" }),
+  releaseLiveChat: (ticket_id) => apiRequest(`/api/live/${ticket_id}/release`, { method: "POST" }),
   getLiveMessages: (ticket_id, after_id = 0) => apiRequest(`/api/live/${ticket_id}/messages?after_id=${after_id}`),
   sendLiveMessage: (ticket_id, message) =>
     apiRequest(`/api/live/${ticket_id}/send`, { method: "POST", body: JSON.stringify({ message }) }),

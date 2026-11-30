@@ -15,6 +15,29 @@ class ApprovalDecisionIn(BaseModel):
     reason: str = Field(min_length=2, max_length=1000)
     approver_email: str | None = None
 
+
+def _all_linked_ticket_ids(primary_ticket_id: int, evidence: dict | None) -> list[int]:
+    ids = [int(primary_ticket_id)]
+    for raw_id in (evidence or {}).get("linked_ticket_ids") or []:
+        try:
+            tid = int(raw_id)
+            if tid not in ids:
+                ids.append(tid)
+        except (TypeError, ValueError):
+            continue
+    return ids
+
+
+def _collect_ticket_emails(conn, ticket_ids: list[int]) -> dict[int, str]:
+    rows = conn.execute(
+        "select t.id as ticket_id, c.email "
+        "from tickets t left join customers c on t.customer_id = c.id "
+        "where t.id = any(%s)",
+        (ticket_ids,),
+    ).fetchall()
+    return {r["ticket_id"]: r["email"] for r in rows if r.get("email")}
+
+
 @router.get("")
 def list_approvals(
     status_filter: str | None = Query(default="pending", alias="status"),
@@ -47,6 +70,7 @@ def list_approvals(
         rows = conn.execute(sql, tuple(params)).fetchall()
         return [dict(r) for r in rows]
 
+
 @router.get("/{approval_id}")
 def get_approval(approval_id: int, _: dict = Depends(get_current_staff)):
     with pool.connection() as conn:
@@ -71,6 +95,7 @@ def get_approval(approval_id: int, _: dict = Depends(get_current_staff)):
             raise HTTPException(status_code=404, detail="Approval not found")
         return dict(row)
 
+
 @router.post("/{approval_id}/decide")
 def decide_approval(
     approval_id: int,
@@ -78,7 +103,9 @@ def decide_approval(
     current_user: dict = Depends(require_roles(["approver", "admin"])),
 ):
     staff_id = current_user["id"]
-    staff_name = current_user.get("name") or "Approver"
+    staff_name = current_user.get("name") or current_user.get("email") or "Approver"
+    email_jobs: list[dict] = []
+    result_payload: dict | None = None
 
     with pool.connection() as conn:
         # Advisory session lock guarantees strict serialization without invalid DB states
@@ -96,10 +123,24 @@ def decide_approval(
             if not a:
                 raise HTTPException(status_code=404, detail="Approval not found")
 
+            linked_tids = _all_linked_ticket_ids(a["ticket_id"], a.get("evidence"))
+
             # Check expiry
             now = datetime.now(timezone.utc)
-            if a["expires_at"] < now:
+            exp = a["expires_at"]
+            if exp and exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            if exp and exp < now:
                 conn.execute("update approvals set status = 'expired' where id = %s", (approval_id,))
+                for tid in linked_tids:
+                    conn.execute(
+                        "update tickets set status = 'needs_human', handoff_reason = coalesce(handoff_reason, 'Approval request expired'), updated_at = now() where id = %s and status = 'waiting_for_approval'",
+                        (tid,),
+                    )
+                    conn.execute(
+                        "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_expired', 'system', %s)",
+                        (tid, Jsonb({"approval_id": approval_id})),
+                    )
                 conn.commit()
                 raise HTTPException(status_code=400, detail="This approval request has expired")
 
@@ -112,6 +153,7 @@ def decide_approval(
             ticket_id = a["ticket_id"]
             amount_cents = a["amount_cents"] or 0
             action_type = a.get("action_type") or "refund"
+            ticket_emails = _collect_ticket_emails(conn, linked_tids)
 
             if body.decision == "approved":
                 if action_type == "cancel_subscription":
@@ -126,6 +168,7 @@ def decide_approval(
                         charge_id=a["stripe_charge_id"],
                         executed_by="ai_after_approval",
                         approval_id=approval_id,
+                        conn=conn,
                     )
                     if res.status in ("done", "already_done"):
                         conn.execute(
@@ -145,32 +188,62 @@ def decide_approval(
                             refund_note = f", and a refund of {replies.money(amount_cents)} for the unused portion has been issued" if amount_cents > 0 else ""
                             reply_text = f"Your subscription cancellation has been approved by our team{refund_note}."
 
-                        conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (ticket_id, reply_text))
-                        conn.execute("update tickets set status = 'resolved_by_ai', resolved_by = 'ai_after_approval', updated_at = now() where id = %s", (ticket_id,))
-                        conn.execute(
-                            "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_approved', %s, %s)",
-                            (ticket_id, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "reason": body.reason, "mode": mode, "amount_cents": amount_cents})),
-                        )
-                        conn.commit()
-
-                        if a["customer_email"]:
-                            emailer.send_once(
-                                pool,
-                                dedupe_key=f"ticket:{ticket_id}:approved_cancellation",
-                                to_email=a["customer_email"],
-                                subject=f"Cancellation approved for ticket #{ticket_id}",
-                                text=f"{reply_text}\n\nTicket #{ticket_id}\nCloudNotes Support",
-                                ticket_id=ticket_id,
+                        for tid in linked_tids:
+                            conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, reply_text))
+                            conn.execute("update tickets set status = 'resolved_by_ai', resolved_by = 'ai_after_approval', updated_at = now() where id = %s", (tid,))
+                            conn.execute(
+                                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_approved', %s, %s)",
+                                (tid, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "reason": body.reason, "mode": mode, "amount_cents": amount_cents})),
                             )
-                        return {"ok": True, "status": "approved", "action_type": "cancel_subscription"}
-                    else:
-                        conn.execute(
-                            "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_execution_failed', %s, %s)",
-                            (ticket_id, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "error": res.reason, "action_type": "cancel_subscription"})),
-                        )
-                        conn.execute("update tickets set status = 'needs_human', updated_at = now() where id = %s", (ticket_id,))
+                            if tid in ticket_emails:
+                                email_jobs.append({
+                                    "dedupe_key": f"ticket:{tid}:approved_cancellation",
+                                    "to_email": ticket_emails[tid],
+                                    "subject": f"Cancellation approved for ticket #{tid}",
+                                    "text": f"{reply_text}\n\nTicket #{tid}\nCloudNotes Support",
+                                    "ticket_id": tid,
+                                })
                         conn.commit()
-                        return {"ok": False, "status": "execution_failed", "error": res.reason}
+                        result_payload = {"ok": True, "status": "approved", "action_type": "cancel_subscription"}
+                    else:
+                        new_app_status = "stale" if res.status == "rejected" else "failed"
+                        err_text = res.reason or res.message
+                        conn.execute(
+                            """
+                            update approvals
+                            set status = %s,
+                                decided_by = %s,
+                                decision_reason = %s,
+                                decided_at = now()
+                            where id = %s
+                            """,
+                            (new_app_status, staff_id, f"{body.reason} | Execution {new_app_status}: {err_text}", approval_id),
+                        )
+                        for tid in linked_tids:
+                            cust_msg = (
+                                f"Our team reviewed your subscription cancellation request on ticket #{tid}, "
+                                "but we could not complete it automatically because your billing state changed or encountered an issue. "
+                                "Our support team has been notified and will follow up with you by email shortly."
+                            )
+                            conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, cust_msg))
+                            conn.execute(
+                                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_execution_failed', %s, %s)",
+                                (tid, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "error": err_text, "action_type": "cancel_subscription", "approval_status": new_app_status})),
+                            )
+                            conn.execute(
+                                "update tickets set status = 'needs_human', handoff_reason = %s, updated_at = now() where id = %s",
+                                (f"Approval execution {new_app_status}: {err_text}", tid),
+                            )
+                            if tid in ticket_emails:
+                                email_jobs.append({
+                                    "dedupe_key": f"ticket:{tid}:approval_exec_failed",
+                                    "to_email": ticket_emails[tid],
+                                    "subject": f"Update on your cancellation request #{tid}",
+                                    "text": f"{cust_msg}\n\nTicket #{tid}\nCloudNotes Support",
+                                    "ticket_id": tid,
+                                })
+                        conn.commit()
+                        result_payload = {"ok": False, "status": "execution_failed", "approval_status": new_app_status, "error": err_text}
                 else:
                     # refund
                     res = actions.execute_refund(
@@ -182,6 +255,7 @@ def decide_approval(
                         executed_by="ai_after_approval",
                         approval_id=approval_id,
                         use_case=a["use_case"],
+                        conn=conn,
                     )
                     if res.status in ("done", "already_done"):
                         conn.execute(
@@ -196,36 +270,70 @@ def decide_approval(
                             (staff_id, body.reason, approval_id),
                         )
                         reply_text = f"Your refund of {replies.money(amount_cents)} has been approved by our team and issued. It will reach your card in a few days."
-                        conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (ticket_id, reply_text))
-                        conn.execute("update tickets set status = 'resolved_by_ai', resolved_by = 'ai_after_approval', updated_at = now() where id = %s", (ticket_id,))
-                        conn.execute(
-                            "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_approved', %s, %s)",
-                            (ticket_id, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "reason": body.reason, "amount_cents": amount_cents, "stripe_ref": res.stripe_ref})),
-                        )
-                        conn.commit()
-
-                        if a["customer_email"]:
-                            emailer.send_once(
-                                pool,
-                                dedupe_key=f"ticket:{ticket_id}:approved_refund",
-                                to_email=a["customer_email"],
-                                subject=f"Refund approved for ticket #{ticket_id}",
-                                text=f"{reply_text}\n\nTicket #{ticket_id}\nCloudNotes Support",
-                                ticket_id=ticket_id,
+                        for tid in linked_tids:
+                            conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, reply_text))
+                            conn.execute("update tickets set status = 'resolved_by_ai', resolved_by = 'ai_after_approval', updated_at = now() where id = %s", (tid,))
+                            conn.execute(
+                                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_approved', %s, %s)",
+                                (tid, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "reason": body.reason, "amount_cents": amount_cents, "stripe_ref": res.stripe_ref})),
                             )
-                        return {"ok": True, "status": "approved", "refund_status": res.status, "stripe_ref": res.stripe_ref}
-                    else:
-                        # Execution failed - do not mark rejected to avoid skewing agreement performance
-                        conn.execute(
-                            "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_execution_failed', %s, %s)",
-                            (ticket_id, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "error": res.reason or res.message, "action_type": "refund"})),
-                        )
-                        conn.execute("update tickets set status = 'needs_human', updated_at = now() where id = %s", (ticket_id,))
+                            if tid in ticket_emails:
+                                email_jobs.append({
+                                    "dedupe_key": f"ticket:{tid}:approved_refund",
+                                    "to_email": ticket_emails[tid],
+                                    "subject": f"Refund approved for ticket #{tid}",
+                                    "text": f"{reply_text}\n\nTicket #{tid}\nCloudNotes Support",
+                                    "ticket_id": tid,
+                                })
                         conn.commit()
-                        return {"ok": False, "status": "execution_failed", "error": res.reason or res.message}
+                        result_payload = {"ok": True, "status": "approved", "refund_status": res.status, "stripe_ref": res.stripe_ref}
+                    else:
+                        new_app_status = "stale" if res.status == "rejected" else "failed"
+                        err_text = res.reason or res.message
+                        conn.execute(
+                            """
+                            update approvals
+                            set status = %s,
+                                decided_by = %s,
+                                decision_reason = %s,
+                                decided_at = now()
+                            where id = %s
+                            """,
+                            (new_app_status, staff_id, f"{body.reason} | Execution {new_app_status}: {err_text}", approval_id),
+                        )
+                        for tid in linked_tids:
+                            if res.status == "rejected":
+                                cust_msg = (
+                                    f"Our team reviewed your refund request on ticket #{tid}, and it appears this payment's status has already changed on Stripe "
+                                    "(for example, already refunded). Our support team is taking a closer look and will follow up with you by email."
+                                )
+                            else:
+                                cust_msg = (
+                                    f"Our team approved your refund request on ticket #{tid}, but we couldn't complete the refund automatically right now. "
+                                    "Our support team has been notified and will follow up with you by email shortly."
+                                )
+                            conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, cust_msg))
+                            conn.execute(
+                                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_execution_failed', %s, %s)",
+                                (tid, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "error": err_text, "action_type": "refund", "approval_status": new_app_status})),
+                            )
+                            conn.execute(
+                                "update tickets set status = 'needs_human', handoff_reason = %s, updated_at = now() where id = %s",
+                                (f"Approval execution {new_app_status}: {err_text}", tid),
+                            )
+                            if tid in ticket_emails:
+                                email_jobs.append({
+                                    "dedupe_key": f"ticket:{tid}:approval_exec_failed",
+                                    "to_email": ticket_emails[tid],
+                                    "subject": f"Update on your refund request #{tid}",
+                                    "text": f"{cust_msg}\n\nTicket #{tid}\nCloudNotes Support",
+                                    "ticket_id": tid,
+                                })
+                        conn.commit()
+                        result_payload = {"ok": False, "status": "execution_failed", "approval_status": new_app_status, "error": err_text}
 
             else:
-                # Rejected
+                # Rejected: keep internal body.reason ONLY in DB/events, send customer-safe fixed template
                 conn.execute(
                     """
                     update approvals
@@ -237,28 +345,39 @@ def decide_approval(
                     """,
                     (staff_id, body.reason, approval_id),
                 )
-                decline_msg = f"Our team reviewed your request for {a['action_type']} and did not approve it. Reason: {body.reason}."
-                conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (ticket_id, decline_msg))
-                conn.execute("update tickets set status = 'needs_human', updated_at = now() where id = %s", (ticket_id,))
-                conn.execute(
-                    "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_rejected', %s, %s)",
-                    (ticket_id, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "reason": body.reason})),
-                )
-                conn.commit()
-
-                if a["customer_email"]:
-                    emailer.send_once(
-                        pool,
-                        dedupe_key=f"ticket:{ticket_id}:rejected_approval",
-                        to_email=a["customer_email"],
-                        subject=f"Update on your request #{ticket_id}",
-                        text=f"{decline_msg}\n\nTicket #{ticket_id}\nCloudNotes Support",
-                        ticket_id=ticket_id,
+                action_label = "subscription cancellation" if action_type == "cancel_subscription" else "refund"
+                for tid in linked_tids:
+                    decline_msg = (
+                        f"Our team reviewed your {action_label} request on ticket #{tid} and was unable to approve it automatically. "
+                        "A member of our support team will review your case and follow up with you by email shortly."
                     )
-                return {"ok": True, "status": "rejected"}
+                    conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, decline_msg))
+                    conn.execute("update tickets set status = 'needs_human', updated_at = now() where id = %s", (tid,))
+                    conn.execute(
+                        "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_rejected', %s, %s)",
+                        (tid, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "reason": body.reason})),
+                    )
+                    if tid in ticket_emails:
+                        email_jobs.append({
+                            "dedupe_key": f"ticket:{tid}:rejected_approval",
+                            "to_email": ticket_emails[tid],
+                            "subject": f"Update on your request #{tid}",
+                            "text": f"{decline_msg}\n\nTicket #{tid}\nCloudNotes Support",
+                            "ticket_id": tid,
+                        })
+                conn.commit()
+                result_payload = {"ok": True, "status": "rejected"}
 
         finally:
-            conn.execute("select pg_advisory_unlock(hashtext('approval_decide_' || %s))", (str(approval_id),))
+            try:
+                conn.execute("select pg_advisory_unlock(hashtext('approval_decide_' || %s))", (str(approval_id),))
+            except Exception:
+                pass
+
+    for job in email_jobs:
+        emailer.send_once(pool, **job)
+
+    return result_payload
 
 
 @router.get("/token/{raw_token}")
@@ -269,19 +388,20 @@ def get_approval_by_token(raw_token: str):
             """
             select a.id, a.ticket_id, a.action_type, a.stripe_charge_id, a.amount_cents,
                    a.evidence, a.ai_suggestion, a.status, a.expires_at,
+                   coalesce(at.approver_email, a.approver_email) as token_approver_email,
                    t.use_case, c.email as customer_email
             from approvals a
             join tickets t on a.ticket_id = t.id
             left join customers c on t.customer_id = c.id
-            where a.token_hash = %s
+            left join approval_tokens at on at.approval_id = a.id and at.token_hash = %s
+            where at.token_hash = %s or a.token_hash = %s
             """,
-            (token_hash,),
+            (token_hash, token_hash, token_hash),
         ).fetchone()
 
         if not a:
             raise HTTPException(status_code=404, detail="Invalid approval link")
 
-        # Bug 15 fix: Expiry check - do not show evidence on expired links
         now = datetime.now(timezone.utc)
         exp = a.get("expires_at")
         if exp:
@@ -292,13 +412,20 @@ def get_approval_by_token(raw_token: str):
 
         return dict(a)
 
+
 @router.post("/token/{raw_token}/decide")
 def decide_approval_by_token(raw_token: str, body: ApprovalDecisionIn):
     token_hash = hashlib.sha256(raw_token.strip().encode()).hexdigest()
     with pool.connection() as conn:
         a = conn.execute(
-            "select id, approver_email, evidence, expires_at, status from approvals where token_hash = %s",
-            (token_hash,),
+            """
+            select a.id, a.approver_email, a.evidence, a.expires_at, a.status,
+                   at.approver_email as token_approver_email
+            from approvals a
+            left join approval_tokens at on at.approval_id = a.id and at.token_hash = %s
+            where at.token_hash = %s or a.token_hash = %s
+            """,
+            (token_hash, token_hash, token_hash),
         ).fetchone()
         if not a:
             raise HTTPException(status_code=404, detail="Invalid approval link")
@@ -315,39 +442,33 @@ def decide_approval_by_token(raw_token: str, body: ApprovalDecisionIn):
             raise HTTPException(status_code=400, detail=f"Approval request is already {a['status']}")
 
         approval_id = a["id"]
+        bound_email = (a.get("token_approver_email") or a.get("approver_email") or "").strip()
+        if not bound_email:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No authorized approver is bound to this approval link.",
+            )
 
-        evidence = a.get("evidence") or {}
-        candidate_emails = evidence.get("approver_emails") or []
-        if not candidate_emails and a.get("approver_email"):
-            candidate_emails = [e.strip() for e in a["approver_email"].split(",") if e.strip()]
-
-        approver = None
-        # Bug 6 fix: Check DB for approver staff user AND verify role is approver or admin
-        for email in candidate_emails:
-            u = conn.execute(
-                "select id, name, role, email from staff_users where lower(email) = lower(%s)",
-                (email,),
-            ).fetchone()
-            if u and u["role"] in ("approver", "admin"):
-                approver = dict(u)
-                break
-
-        if not approver:
-            # Check if any candidate email exists in staff users with an unauthorized role
-            for email in candidate_emails:
-                u = conn.execute(
-                    "select id, name, role, email from staff_users where lower(email) = lower(%s)",
-                    (email,),
-                ).fetchone()
-                if u:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail=f"Staff user {u['email']} has role '{u['role']}'. Only approvers and admins are authorized to decide approvals.",
-                    )
-
+        u = conn.execute(
+            "select id, name, role, email from staff_users where lower(email) = lower(%s)",
+            (bound_email,),
+        ).fetchone()
+        if not u or u["role"] not in ("approver", "admin"):
+            if u:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Staff user {u['email']} has role '{u['role']}'. Only approvers and admins are authorized to decide approvals.",
+                )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="No authorized approver (with approver or admin role) found for this approval link.",
+            )
+
+        approver = dict(u)
+        if a.get("token_approver_email"):
+            conn.execute(
+                "update approval_tokens set used_at = now() where token_hash = %s and used_at is null",
+                (token_hash,),
             )
 
     return decide_approval(approval_id, body, approver)

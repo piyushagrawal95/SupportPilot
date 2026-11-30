@@ -93,6 +93,17 @@ export default function LiveChatsView({ liveQueue = [], onAcceptHandoff, onSelec
     }
   };
 
+  const handleReleaseChat = async () => {
+    if (!activeChatTicket) return;
+    try {
+      await api.releaseLiveChat(activeChatTicket.id);
+      setActiveChatTicket(null);
+      setMessages([]);
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
   const isAvailable = user?.availability === "available";
 
   return (
@@ -222,6 +233,12 @@ export default function LiveChatsView({ liveQueue = [], onAcceptHandoff, onSelec
                     className="px-3 py-1.5 rounded-lg bg-white border border-[#d4e3f3] hover:bg-blue-50 text-slate-700 text-xs font-medium shadow-sm"
                   >
                     View Timeline
+                  </button>
+                  <button
+                    onClick={handleReleaseChat}
+                    className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 text-xs font-semibold"
+                  >
+                    Release Chat
                   </button>
                   <button
                     onClick={handleCloseChat}

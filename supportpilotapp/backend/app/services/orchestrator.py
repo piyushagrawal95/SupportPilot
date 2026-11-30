@@ -8,7 +8,7 @@ Identity ticket ki customer_ref se aati hai (login se bani), customer ke text se
 import hashlib
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
 from psycopg.types.json import Jsonb
@@ -38,7 +38,8 @@ def _status(text: str) -> dict:
 
 def _end(ticket_id: int, text: str, status: str, **cols) -> dict:
     """Jawab ko DB me likhta hai aur ticket ka status badalta hai, ek hi transaction me.
-    Customer ko status update email bhejta hai only on distinct major status transitions."""
+    Email connection release karne ke baad bhejta hai (pool deadlock se bachav)."""
+    email_job = None
     with pool.connection() as conn:
         msg_id = conn.execute(
             "insert into messages (ticket_id, sender, content) values (%s, 'ai', %s) returning id",
@@ -52,7 +53,7 @@ def _end(ticket_id: int, text: str, status: str, **cols) -> dict:
             "updated_at=now() where id=%s returning customer_id, customer_ref",
             (status, cols.get("use_case"), cols.get("resolved_by"), cols.get("handoff_reason"), ticket_id)).fetchone()
 
-        # Bug 19 fix: Email only on terminal or critical waiting states, never during live chat or waiting_for_agent
+        # Email only on terminal or critical waiting states, never during live chat or waiting_for_agent
         EMAILABLE_STATUSES = {"resolved_by_ai", "needs_human", "waiting_for_customer", "waiting_for_approval"}
         if t and t["customer_id"] and status in EMAILABLE_STATUSES:
             cust = conn.execute("select email from customers where id=%s", (t["customer_id"],)).fetchone()
@@ -60,26 +61,29 @@ def _end(ticket_id: int, text: str, status: str, **cols) -> dict:
                 tpl = email_templates.for_status(ticket_id, status, text)
                 if tpl:
                     subject, body = tpl
-                    emailer.send_once(
-                        pool,
-                        dedupe_key=f"customer_email:{ticket_id}:{status}",
-                        to_email=cust["email"],
-                        subject=subject,
-                        text=body,
-                        ticket_id=ticket_id,
-                    )
+                    email_job = {
+                        "dedupe_key": f"customer_email:{ticket_id}:{status}",
+                        "to_email": cust["email"],
+                        "subject": subject,
+                        "text": body,
+                        "ticket_id": ticket_id,
+                    }
+
+    if email_job:
+        emailer.send_once(pool, **email_job)
 
     return {"type": "reply", "text": text, "ticket_status": status, "message_id": msg_id}
 
 
 def _handoff(ticket_id: int, reason: str) -> dict:
-    """Bug 11 & 16 fix: If an online agent is available, transition to waiting_for_agent.
+    """If an actively online agent is available (heartbeat within 90s), transition to waiting_for_agent.
     Do not announce agent name until agent actually clicks Accept in live console."""
     with pool.connection() as conn:
         online = conn.execute(
-            "select id, name from staff_users where role in ('agent', 'admin') and availability = 'available' "
-            "and (last_seen_at > now() - interval '30 minutes' or last_seen_at is null) "
-            "order by last_seen_at desc nulls last limit 1"
+            "select id, name from staff_users "
+            "where role in ('agent', 'admin') and availability = 'available' "
+            "and last_seen_at is not null and last_seen_at > now() - interval '90 seconds' "
+            "order by last_seen_at desc limit 1"
         ).fetchone()
 
     if online:
@@ -96,10 +100,8 @@ def _save_understanding(ticket_id: int, data: dict) -> None:
 
 
 def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, is_dup, also, action_type="refund", mode=None) -> dict:
-    """Bug 9, 12, 14, 16 fix: Generates approval with proper action_type (refund / cancel_subscription),
-    resolves approver email dynamically from settings/staff, and uses 48-hour expiration."""
-    raw_token = secrets.token_urlsafe(32)
-    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    """Generates approval with per-approver unique tokens, links duplicate-ticket requests to the existing
+    pending approval, resolves approvers dynamically, and sends emails outside the DB connection."""
     charge_id = charge.charge_id if charge else None
     evidence = {"charge_id": charge_id, "amount_cents": amount_cents, "rule": rule, "reason": reason}
     if mode:
@@ -107,8 +109,8 @@ def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, i
 
     suggestion = f"Cancel subscription ({rule}): {reason}" if action_type == "cancel_subscription" else f"Refund {replies.money(amount_cents)} ({rule}): {reason}"
 
+    email_jobs: list[dict] = []
     with pool.connection() as conn:
-        # Dynamic approver email resolution from settings or staff (plural approvers support - Bug 7 & 14 fix)
         stg = conn.execute("select approver_emails from settings where id=1").fetchone()
         approver_emails: list[str] = []
         if stg and stg.get("approver_emails"):
@@ -126,7 +128,6 @@ def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, i
             ).fetchall()
             approver_emails = [a["email"].strip() for a in admins if a.get("email")]
 
-        # Bug 14 fix: Remove fake hardcoded fallback; raise clear error/handoff if no approvers exist
         if not approver_emails:
             _log(conn, ticket_id, "approval_error", "system",
                  {"error": "No approver or admin accounts configured in system"})
@@ -141,6 +142,10 @@ def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, i
         primary_approver = approver_emails[0]
         evidence["approver_emails"] = approver_emails
         evidence["approver_email"] = primary_approver
+        evidence["linked_ticket_ids"] = [ticket_id]
+
+        # Random non-shared placeholder hash on approvals row; real per-approver tokens live in approval_tokens
+        placeholder_hash = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
 
         row = conn.execute(
             "insert into approvals (ticket_id, action_type, stripe_charge_id, amount_cents, evidence, "
@@ -149,43 +154,64 @@ def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, i
             "on conflict (stripe_charge_id, action_type) "
             "where status='pending' and stripe_charge_id is not null do nothing returning id",
             (ticket_id, action_type, charge_id, amount_cents, Jsonb(evidence),
-             suggestion, token_hash, primary_approver, APPROVAL_HOURS),
+             suggestion, placeholder_hash, primary_approver, APPROVAL_HOURS),
         ).fetchone()
         is_new = row is not None
         if not is_new:
             row = conn.execute(
-                "select id from approvals where stripe_charge_id=%s and action_type=%s and status='pending'",
-                (charge_id, action_type)).fetchone()
+                "select id, evidence from approvals where stripe_charge_id=%s and action_type=%s and status='pending'",
+                (charge_id, action_type),
+            ).fetchone()
+            existing_ev = dict(row.get("evidence") or {})
+            linked = list(existing_ev.get("linked_ticket_ids") or [])
+            if ticket_id not in linked:
+                linked.append(ticket_id)
+            existing_ev["linked_ticket_ids"] = linked
             conn.execute(
-                "update approvals set approver_email = coalesce(approver_email, %s) where id = %s",
-                (primary_approver, row["id"]),
+                "update approvals set approver_email = coalesce(approver_email, %s), evidence = %s where id = %s",
+                (primary_approver, Jsonb(existing_ev), row["id"]),
             )
+
         approval_id = row["id"]
+
+        # Create a distinct token per approver so we always know exactly who decided and forwarded emails aren't misattributed
+        per_approver_tokens: list[tuple[str, str]] = []
+        for target_email in approver_emails:
+            raw_tok = secrets.token_urlsafe(32)
+            tok_hash = hashlib.sha256(raw_tok.encode()).hexdigest()
+            conn.execute(
+                "insert into approval_tokens (approval_id, approver_email, token_hash) values (%s, %s, %s)",
+                (approval_id, target_email, tok_hash),
+            )
+            per_approver_tokens.append((target_email, raw_tok))
+
         _log(conn, ticket_id, "approval_requested", "ai",
              {"approval_id": approval_id, "new": is_new, "action_type": action_type, **evidence})
 
-    # Dispatch email to all configured approvers with raw token link (Bug 7 fix)
-    approval_link = f"{settings.frontend_url}/approve?token={raw_token}"
-    action_label = "Cancellation" if action_type == "cancel_subscription" else f"Refund {replies.money(amount_cents)}"
-    for target_email in approver_emails:
-        emailer.send_once(
-            pool,
-            dedupe_key=f"approval_req:{approval_id}:{target_email}",
-            to_email=target_email,
-            subject=f"Approval Required: {action_label} for Ticket #{ticket_id}",
-            text=f"Hello Approver,\n\nSupportPilot requested approval for {action_label}.\n"
-                 f"Rule: {rule}\nReason: {reason}\n\n"
-                 f"Click to review and decide in SupportPilot:\n{approval_link}\n\n"
-                 f"This link expires in 48 hours.\n\nSupportPilot Automated Operations",
-            ticket_id=ticket_id,
-        )
+        action_label = "Cancellation" if action_type == "cancel_subscription" else f"Refund {replies.money(amount_cents)}"
+        for target_email, raw_tok in per_approver_tokens:
+            approval_link = f"{settings.frontend_url}/approve?token={raw_tok}"
+            email_jobs.append({
+                "dedupe_key": f"approval_req:{approval_id}:{ticket_id}:{target_email}",
+                "to_email": target_email,
+                "subject": f"Approval Required: {action_label} for Ticket #{ticket_id}",
+                "text": (
+                    f"Hello {target_email},\n\nSupportPilot requested approval for {action_label}.\n"
+                    f"Rule: {rule}\nReason: {reason}\n\n"
+                    f"Click your personal link to review and decide in SupportPilot:\n{approval_link}\n\n"
+                    f"This link is unique to your account and expires in 48 hours.\n\nSupportPilot Automated Operations"
+                ),
+                "ticket_id": ticket_id,
+            })
+
+    for job in email_jobs:
+        emailer.send_once(pool, **job)
 
     if action_type == "cancel_subscription":
         text = replies.cancellation_needs_approval(amount_cents, ticket_id) + also
     else:
         text = replies.needs_approval(amount_cents, ticket_id, is_dup) + also
     return _end(ticket_id, text, "waiting_for_approval", use_case=use_case)
-
 
 
 # ---------- main flow ----------
@@ -203,17 +229,18 @@ def run(ticket_id: int) -> Iterator[dict]:
             log.exception("could not even record the error for ticket %s", ticket_id)
             yield {"type": "reply", "text": replies.system_error(ticket_id), "ticket_status": "needs_human"}
 
-def _answer_general(ticket_id:int,text:str,status:str) -> Iterator[dict]:
+def _answer_general(ticket_id: int, text: str, status: str) -> Iterator[dict]:
     """Product ka general jawab. Ticket ka status nahi badalta"""
     try:
-        reply=general_answer(text)
+        reply = general_answer(text)
     except Exception:
-        log.exception("general answer failed for ticket %s",ticket_id)
-        reply=replies.held(status,ticket_id) if status in HELD else replies.not_automatic_yet(ticket_id)
-    yield _end(ticket_id,reply,status)
+        log.exception("general answer failed for ticket %s", ticket_id)
+        reply = replies.held(status, ticket_id) if status in HELD else replies.not_automatic_yet(ticket_id)
+    yield _end(ticket_id, reply, status)
 
 
 def _run(ticket_id: int) -> Iterator[dict]:
+    agent_offline_release = False
     with pool.connection() as conn:
         t = conn.execute("select id, status, customer_ref, assigned_agent_id from tickets where id=%s", (ticket_id,)).fetchone()
         msgs = conn.execute("select sender, content from messages where ticket_id=%s order by id", (ticket_id,)).fetchall()
@@ -221,28 +248,43 @@ def _run(ticket_id: int) -> Iterator[dict]:
             "select count(*) as n from ticket_events where ticket_id=%s and kind='unclear_try'",
             (ticket_id,)).fetchone()["n"]
 
-    # Bug 21 & 17 fix: If human agent accepted, AI must stay silent; if in queue waiting, reassure customer
-    if t.get("assigned_agent_id") is not None:
-        yield {"type": "done", "ticket_status": t["status"]}
+        if t.get("assigned_agent_id") is not None:
+            agent = conn.execute(
+                "select id, availability, last_seen_at from staff_users where id=%s "
+                "and availability = 'available' and last_seen_at is not null "
+                "and last_seen_at > now() - interval '90 seconds'",
+                (t["assigned_agent_id"],),
+            ).fetchone()
+            if agent:
+                # Active human agent is handling this ticket; AI stays silent
+                yield {"type": "done", "ticket_status": t["status"]}
+                return
+            # Assigned agent went offline / away -> release ticket so customer isn't stranded
+            conn.execute("update tickets set assigned_agent_id = null, updated_at = now() where id = %s", (ticket_id,))
+            _log(conn, ticket_id, "agent_offline_release", "system", {"previous_agent_id": t["assigned_agent_id"]})
+            agent_offline_release = True
+
+    if agent_offline_release:
+        yield _handoff(ticket_id, "Previously assigned agent went offline")
         return
 
     if t["status"] == "waiting_for_agent":
-        yield {
-            "type": "reply",
-            "text": "Thanks for your patience! Your message has been received and our next available support agent will assist you shortly.",
-            "ticket_status": "waiting_for_agent",
-        }
+        yield _end(
+            ticket_id,
+            "Thanks for your patience! Your message has been received and our next available support agent will assist you shortly.",
+            "waiting_for_agent",
+        )
         return
 
     # Ticket pehle se insaan ke paas hai: dobara process nahi, bas sach status
     if t["status"] in HELD:
-        held_text=msgs[-1]["content"]
+        held_text = msgs[-1]["content"]
         if forced_handoff_reason(held_text) is None:
-            hu=understand(msgs[:-1],held_text)
-            if route(hu,0).kind=="answer":
-                yield from _answer_general(ticket_id,held_text,t["status"])
+            hu = understand(msgs[:-1], held_text)
+            if not getattr(hu, "llm_unavailable", False) and route(hu, 0).kind == "answer":
+                yield from _answer_general(ticket_id, held_text, t["status"])
                 return
-            yield _end(ticket_id,replies.held(t["status"],ticket_id),t["status"])
+            yield _end(ticket_id, replies.held(t["status"], ticket_id), t["status"])
             return
 
     text, history = msgs[-1]["content"], msgs[:-1]
@@ -268,8 +310,8 @@ def _run(ticket_id: int) -> Iterator[dict]:
     elif r.kind == "unsupported":
         yield _end(ticket_id, replies.not_automatic_yet(ticket_id), "needs_human",
                    use_case=r.use_case, handoff_reason=f"{r.intent} is not handled automatically yet")
-    elif r.kind=="answer":
-        yield from _answer_general(ticket_id,text,t["status"])
+    elif r.kind == "answer":
+        yield from _answer_general(ticket_id, text, t["status"])
     else:
         yield from _handle_refund(ticket_id, t["customer_ref"], r, u)
 
@@ -288,29 +330,33 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
     charges = fetch_charge_facts(scid)          # Stripe se, customer ke shabdon se nahi
     now = datetime.now(timezone.utc)
     with pool.connection() as conn:
-        # Bug 22 fix: Problem 8 Unusual Activity detection
         unusual = limits.detect_unusual_activity(conn, scid, ticket_id)
         if unusual:
             _log(conn, ticket_id, "unusual_activity_detected", "ai", unusual)
-            yield _end(
-                ticket_id,
-                "Your request has been routed to our senior support team for review due to multiple recent activities on your account. An agent will follow up with you shortly.",
-                "needs_human",
-                handoff_reason=f"unusual_activity: {unusual['reason']}",
-            )
-            return
+            unusual_msg = True
+        else:
+            unusual_msg = False
+            limits_data = load_limits(conn, r.use_case)
+            history = load_history(conn, scid)
+            conn.execute("update tickets set stripe_customer_id=%s where id=%s and stripe_customer_id is null",
+                         (scid, ticket_id))
+            _log(conn, ticket_id, "facts_checked", "system", {"charges": [
+                {"charge_id": c.charge_id, "amount_cents": c.amount_cents,
+                 "refunded_cents": c.refunded_cents, "created_at": c.created_at.isoformat()}
+                for c in charges[:10]]})
 
-        limits_data = load_limits(conn, r.use_case)
-        history = load_history(conn, scid)
-        conn.execute("update tickets set stripe_customer_id=%s where id=%s and stripe_customer_id is null",
-                     (scid, ticket_id))
-        _log(conn, ticket_id, "facts_checked", "system", {"charges": [
-            {"charge_id": c.charge_id, "amount_cents": c.amount_cents,
-             "refunded_cents": c.refunded_cents, "created_at": c.created_at.isoformat()}
-            for c in charges[:10]]})
+    if unusual_msg:
+        yield _end(
+            ticket_id,
+            "Your request has been routed to our senior support team for review due to multiple recent activities on your account. An agent will follow up with you shortly.",
+            "needs_human",
+            handoff_reason=f"unusual_activity: {unusual['reason']}",
+        )
+        return
 
     wants_imm = getattr(u, "wants_immediate_cancel", False) if u else False
-    plan = plan_refund(r.intent, charges, history, limits_data, now, wants_immediate=wants_imm)
+    target_period = getattr(u, "target_period", "latest") if u else "latest"
+    plan = plan_refund(r.intent, charges, history, limits_data, now, wants_immediate=wants_imm, target_period=target_period)
     d = plan.decision
     with pool.connection() as conn:
         _log(conn, ticket_id, "rule_decision", "system", {
@@ -320,6 +366,8 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
             "reason": d.reason if d else None, "amount_cents": d.amount_cents if d else 0})
 
     also = replies.also_mentioned(r.also) if r.also else ""
+    if getattr(plan, "extra_duplicates", 0) > 0:
+        also += f" Note: I also found {plan.extra_duplicates} more duplicate charge(s) on your account—please send another message if you'd like me to review those next."
     is_dup = r.intent == "duplicate_charge"
 
     if plan.kind == "no_payments":
@@ -329,7 +377,6 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
         yield _end(ticket_id, replies.no_duplicate_found(), "open", use_case=r.use_case)
         return
 
-    # Bug 7, 8, 9, 10 fix: Handle cancellation action with strict result validation
     if r.intent == "cancel_subscription":
         mode = "immediate" if d.rule == "CANCEL_IMMEDIATE_PARTIAL_REFUND" else "period_end"
         if d.outcome == Outcome.BLOCK:
@@ -349,17 +396,20 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
             subscription_id=sub_id,
             executed_by="ai_auto"
         )
+        if res.status == "blocked":
+            yield _request_approval(ticket_id, plan.charge, d.amount_cents, r.use_case, res.code, res.reason, False, also,
+                                   action_type="cancel_subscription", mode=mode)
+            return
         if res.status not in ("done", "already_done"):
-            # Bug 7 fix: Never say it's done until it is done
             yield _end(
                 ticket_id,
                 f"We encountered an issue while processing your cancellation ({res.reason}). I have transferred this to our support team to complete manually for you.",
                 "needs_human",
                 use_case="cancellation",
+                handoff_reason=f"cancellation {res.status}: {res.reason}",
             )
             return
 
-        from datetime import timedelta
         if mode == "period_end":
             if wants_imm and plan.charge and (now - plan.charge.created_at > timedelta(days=30)):
                 reply_text = (

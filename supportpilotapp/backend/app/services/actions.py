@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 import stripe
@@ -37,20 +38,27 @@ def _log(conn, ticket_id: int, kind: str, actor: str, data: dict) -> None:
 CAP_TZ = "Asia/Kolkata"     # "aaj" ka din kis timezone me ginna hai
 
 
+def _switch_guard(conn, use_case: str | None = None):
+    """Checks kill switch, watching mode, and per-use-case auto_mode."""
+    s = conn.execute(
+        "select ai_enabled, watching_mode, auto_refund_limit_cents, daily_cap_cents, auto_refunds_paused, auto_mode "
+        "from settings where id=1"
+    ).fetchone()
+    if not s["ai_enabled"]:
+        return ("kill_switch", "AI is switched off, so every action needs a human"), s
+    if s["watching_mode"]:
+        return ("watching_mode", "Watching mode is on, so the AI may only suggest"), s
+    if use_case is not None and not (s["auto_mode"] or {}).get(use_case, False):
+        return ("auto_mode_off", f"Automatic mode is not enabled for '{use_case}' cases"), s
+    return None, s
+
+
 def _auto_guard(conn, stripe_customer_id: str, amount_cents: int, use_case: str | None = None):
     """Sirf AI-on-its-own (ai_auto) refunds ke liye. Caller ke paas global auto-lock hona chahiye,
     tabhi ye gine hue paise sach rehte hain. Blocked ho to (code, reason), warna None."""
-    s = conn.execute(
-        "select ai_enabled, watching_mode, auto_refund_limit_cents, daily_cap_cents, auto_refunds_paused, auto_mode "
-        "from settings where id=1").fetchone()
-    if not s["ai_enabled"]:
-        return "kill_switch", "AI is switched off, so every action needs a human"
-    if s["watching_mode"]:
-        return "watching_mode", "Watching mode is on, so the AI may only suggest"
-    # Is case type (duplicate_charge, refund, cancellation...) ke liye auto mode on hai? Default off.
-    # use_case None = purane callers; Step 3 me orchestrator hamesha use_case dega.
-    if use_case is not None and not (s["auto_mode"] or {}).get(use_case, False):
-        return "auto_mode_off", f"Automatic mode is not enabled for '{use_case}' cases"
+    blocked, s = _switch_guard(conn, use_case)
+    if blocked:
+        return blocked
     if s["auto_refunds_paused"]:
         return "paused", "Automatic refunds are paused until an admin turns them back on"
     if amount_cents > s["auto_refund_limit_cents"]:
@@ -83,88 +91,129 @@ def _finish(conn, action_id, ticket_id, actor, status, error=None, stripe_ref=No
          {"action_id": action_id, "error": error, "stripe_ref": stripe_ref, **(data or {})})
 
 
+def _safe_unlock(conn, *keys: str) -> None:
+    for k in keys:
+        try:
+            conn.execute("select pg_advisory_unlock(hashtext(%s))", (k,))
+        except Exception:
+            pass
+
+
 def execute_refund(pool, *, ticket_id: int, stripe_customer_id: str, charge_id: str,
                    amount_cents: int, executed_by: str, approval_id: int | None = None,
-                   use_case: str | None = None) -> ActionResult:
+                   use_case: str | None = None, conn=None) -> ActionResult:
     """Refund karta hai, aur sirf ek hi baar.
-    Order: (1) charge pe lock  (2) actions me row  (3) Stripe se dobara check
-           (4) Stripe refund  (5) tabhi 'done' likhna jab Stripe 'succeeded' bole."""
+    Order: (1) charge/global session lock  (2) guards + pending row committed in TX1
+           (3) Stripe se dobara check  (4) Stripe refund  (5) TX2 me 'done' likhna jab Stripe 'succeeded' bole."""
     if amount_cents <= 0:
         return ActionResult("rejected", "Refund amount must be positive")
 
     key = refund_key(charge_id, amount_cents)
+    lock_keys = ["auto_refund_global", charge_id] if executed_by == "ai_auto" else [charge_id]
 
-    with pool.connection() as conn:
-        # (1) Is charge pe ek waqt me sirf ek hi kaam. Dusra yahin ruk jaata hai, transaction khatam hone tak.
-        conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (charge_id,))
+    cm = nullcontext(conn) if conn is not None else pool.connection()
+    with cm as c:
+        for lk in lock_keys:
+            c.execute("select pg_advisory_lock(hashtext(%s))", (lk,))
 
-        # (1b) AI-on-its-own refunds sab ek line me: cap ki ginti race se bachane ke liye
-        if executed_by == "ai_auto":
-            conn.execute("select pg_advisory_xact_lock(hashtext('auto_refund_global'))")
+        try:
+            # (2) Pehle se koi row hai?
+            row = c.execute("select id, status, stripe_ref from actions where idempotency_key=%s", (key,)).fetchone()
+            if row and row["status"] == "done":
+                return ActionResult("already_done", "This refund was already issued", row["stripe_ref"], amount_cents)
 
-        # (2) Pehle se koi row hai?
-        row = conn.execute("select id, status, stripe_ref from actions where idempotency_key=%s", (key,)).fetchone()
-        if row and row["status"] == "done":
-            return ActionResult("already_done", "This refund was already issued", row["stripe_ref"], amount_cents)
-        if row:
-            action_id = row["id"]       # pending/failed: pichli koshish adhuri thi, wahi key se dobara try
-            conn.execute("update actions set status='pending', error=null, completed_at=null where id=%s", (action_id,))
-        else:
-            # (2b) Limits/kill switch dobara check, ab, paisa hilne se theek pehle
+            # (2b) Limits/kill switch hamesha check karo (retry aur fresh dono raste par)
             if executed_by == "ai_auto":
-                blocked = _auto_guard(conn, stripe_customer_id, amount_cents, use_case)
+                blocked = _auto_guard(c, stripe_customer_id, amount_cents, use_case)
                 if blocked:
                     code, reason = blocked
-                    _log(conn, ticket_id, "action_blocked", executed_by,
+                    _log(c, ticket_id, "action_blocked", executed_by,
                          {"code": code, "reason": reason, "charge_id": charge_id, "amount_cents": amount_cents})
+                    c.commit()
                     return ActionResult("blocked", reason, code=code)
-            action_id = conn.execute(
-                "insert into actions (ticket_id, type, stripe_charge_id, stripe_customer_id, amount_cents, "
-                "idempotency_key, executed_by, approval_id) "
-                "values (%s, 'refund', %s, %s, %s, %s, %s, %s) returning id",
-                (ticket_id, charge_id, stripe_customer_id, amount_cents, key, executed_by, approval_id),
-            ).fetchone()["id"]
 
-        # (3) Kaam se theek pehle Stripe se taaza facts
-        try:
-            charge = _plain(stripe.Charge.retrieve(charge_id))
-        except stripe.StripeError as e:
-            _finish(conn, action_id, ticket_id, executed_by, "failed", error=f"could not load charge: {e}")
-            return ActionResult("failed", "Could not verify the charge with Stripe")
+            if row:
+                action_id = row["id"]
+                c.execute(
+                    "update actions set status='pending', error=null, completed_at=null, "
+                    "executed_by=%s, ticket_id=%s, approval_id=%s where id=%s",
+                    (executed_by, ticket_id, approval_id, action_id),
+                )
+            else:
+                action_id = c.execute(
+                    "insert into actions (ticket_id, type, stripe_charge_id, stripe_customer_id, amount_cents, "
+                    "idempotency_key, executed_by, approval_id) "
+                    "values (%s, 'refund', %s, %s, %s, %s, %s, %s) returning id",
+                    (ticket_id, charge_id, stripe_customer_id, amount_cents, key, executed_by, approval_id),
+                ).fetchone()["id"]
 
-        problem = None
-        if charge.get("customer") != stripe_customer_id:
-            problem = "Charge does not belong to this customer"
-        elif charge.get("status") != "succeeded" or not charge.get("paid", False):
-            problem = "Charge was not successful"
-        elif amount_cents > charge["amount"] - charge.get("amount_refunded", 0):
-            problem = "Amount is more than what is still refundable on this charge"
-        if problem:
-            _finish(conn, action_id, ticket_id, executed_by, "failed", error=problem, data={"rejected": True})
-            return ActionResult("rejected", problem)
+            # Stripe call se pehle pending row commit karo taaki baad me DB fail hone par bhi record na khoye
+            c.commit()
 
-        # (4) Asli refund. Stripe ko bhi wahi key, to retry pe wahi refund wapas milta hai.
-        try:
-            refund = _plain(stripe.Refund.create(charge=charge_id, amount=amount_cents, idempotency_key=key))
-        except stripe.StripeError as e:
-            _finish(conn, action_id, ticket_id, executed_by, "failed", error=str(e))
-            return ActionResult("failed", "Stripe could not complete the refund")
+            # (3) Kaam se theek pehle Stripe se taaza facts
+            try:
+                charge = _plain(stripe.Charge.retrieve(charge_id))
+            except stripe.StripeError as e:
+                _finish(c, action_id, ticket_id, executed_by, "failed", error=f"could not load charge: {e}")
+                c.commit()
+                return ActionResult("failed", "Could not verify the charge with Stripe")
 
-        # (5) Customer ko "refunded" tabhi jab Stripe ne succeeded kaha
-        if refund.get("status") != "succeeded":
-            _finish(conn, action_id, ticket_id, executed_by, "failed",
-                    error=f"stripe refund status: {refund.get('status')}", stripe_ref=refund.get("id"))
-            return ActionResult("failed", "Stripe has not confirmed the refund yet", refund.get("id"))
+            problem = None
+            if charge.get("customer") != stripe_customer_id:
+                problem = "Charge does not belong to this customer"
+            elif charge.get("status") != "succeeded" or not charge.get("paid", False):
+                problem = "Charge was not successful"
+            elif amount_cents > charge["amount"] - charge.get("amount_refunded", 0):
+                problem = "Amount is more than what is still refundable on this charge"
+            if problem:
+                _finish(c, action_id, ticket_id, executed_by, "failed", error=problem, data={"rejected": True})
+                c.commit()
+                return ActionResult("rejected", problem)
 
-        _finish(conn, action_id, ticket_id, executed_by, "done", stripe_ref=refund["id"],
-                data={"charge_id": charge_id, "amount_cents": amount_cents})
-        return ActionResult("done", "Refund completed", refund["id"], amount_cents)
+            # (4) Asli refund. Stripe ko bhi wahi key, to retry pe wahi refund wapas milta hai.
+            try:
+                refund = _plain(stripe.Refund.create(charge=charge_id, amount=amount_cents, idempotency_key=key))
+            except stripe.StripeError as e:
+                _finish(c, action_id, ticket_id, executed_by, "failed", error=str(e))
+                c.commit()
+                return ActionResult("failed", "Stripe could not complete the refund")
+
+            # (5) Customer ko "refunded" tabhi jab Stripe ne succeeded kaha
+            if refund.get("status") != "succeeded":
+                _finish(c, action_id, ticket_id, executed_by, "failed",
+                        error=f"stripe refund status: {refund.get('status')}", stripe_ref=refund.get("id"))
+                c.commit()
+                return ActionResult("failed", "Stripe has not confirmed the refund yet", refund.get("id"))
+
+            _finish(c, action_id, ticket_id, executed_by, "done", stripe_ref=refund["id"],
+                    data={"charge_id": charge_id, "amount_cents": amount_cents})
+            c.commit()
+            return ActionResult("done", "Refund completed", refund["id"], amount_cents)
+        except Exception:
+            try:
+                c.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            _safe_unlock(c, *reversed(lock_keys))
 
 
 def cancel_key(stripe_customer_id: str, mode: str, subscription_id: str | None = None) -> str:
     if subscription_id:
         return f"cancel:{stripe_customer_id}:{subscription_id}:{mode}"
     return f"cancel:{stripe_customer_id}:{mode}"
+
+
+def _find_cancelable_subscription(stripe_customer_id: str) -> str | None:
+    for st in ("active", "trialing", "past_due"):
+        try:
+            subs = stripe.Subscription.list(customer=stripe_customer_id, status=st, limit=1)
+            if subs and subs.data:
+                return subs.data[0].id
+        except Exception:
+            continue
+    return None
 
 
 def execute_cancellation(
@@ -178,59 +227,67 @@ def execute_cancellation(
     subscription_id: str | None = None,
     executed_by: str = "ai_auto",
     approval_id: int | None = None,
+    conn=None,
 ) -> ActionResult:
-    """Executes subscription cancellation with Stripe and logs event (Bug 13 fix).
-    Modes: 'period_end' (cancels at billing period end) or 'immediate' (instant cancel with optional unused refund)."""
-    sub_id = subscription_id
-    if not sub_id:
-        try:
-            subs = stripe.Subscription.list(customer=stripe_customer_id, status="active", limit=1)
-            if not subs.data:
-                subs = stripe.Subscription.list(customer=stripe_customer_id, limit=1)
-            if subs.data:
-                sub_id = subs.data[0].id
-        except Exception:
-            pass
-
+    """Executes subscription cancellation atomically with Stripe.
+    For immediate cancellation with refund, executes/validates the refund BEFORE cancelling in Stripe."""
+    sub_id = subscription_id or _find_cancelable_subscription(stripe_customer_id)
     key = cancel_key(stripe_customer_id, mode, sub_id)
 
-    with pool.connection() as conn:
-        conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (key,))
-
-        row = conn.execute("select id, status, stripe_ref from actions where idempotency_key=%s", (key,)).fetchone()
-        if row and row["status"] == "done":
-            return ActionResult("already_done", "Subscription was already cancelled", row["stripe_ref"])
-
-        if row:
-            action_id = row["id"]
-        else:
-            action_id = conn.execute(
-                "insert into actions (ticket_id, type, stripe_customer_id, idempotency_key, executed_by, approval_id) "
-                "values (%s, 'cancel_subscription', %s, %s, %s, %s) returning id",
-                (ticket_id, stripe_customer_id, key, executed_by, approval_id),
-            ).fetchone()["id"]
-
+    cm = nullcontext(conn) if conn is not None else pool.connection()
+    with cm as c:
+        c.execute("select pg_advisory_lock(hashtext(%s))", (key,))
         try:
-            if not sub_id:
-                subs = stripe.Subscription.list(customer=stripe_customer_id, status="active", limit=1)
-                if not subs.data:
-                    subs = stripe.Subscription.list(customer=stripe_customer_id, limit=1)
+            row = c.execute("select id, status, stripe_ref from actions where idempotency_key=%s", (key,)).fetchone()
+            if row and row["status"] == "done":
+                return ActionResult("already_done", "Subscription was already cancelled", row["stripe_ref"])
 
-                if not subs.data:
-                    _finish(conn, action_id, ticket_id, executed_by, "done", data={"note": "No active Stripe subscription"})
-                    return ActionResult("done", "No active subscription found to cancel", None)
+            if executed_by == "ai_auto":
+                if mode == "immediate" and refund_amount_cents > 0 and charge_id:
+                    blocked = _auto_guard(c, stripe_customer_id, refund_amount_cents, "cancellation")
+                else:
+                    blocked, _ = _switch_guard(c, "cancellation")
+                if blocked:
+                    code, reason = blocked
+                    _log(c, ticket_id, "action_blocked", executed_by,
+                         {"code": code, "reason": reason, "mode": mode, "refund_amount_cents": refund_amount_cents})
+                    c.commit()
+                    return ActionResult("blocked", reason, code=code)
 
-                sub = subs.data[0]
-                sub_id = sub.id
-
-            if mode == "period_end":
-                updated = _plain(stripe.Subscription.modify(sub_id, cancel_at_period_end=True, idempotency_key=key))
-                _finish(conn, action_id, ticket_id, executed_by, "done", stripe_ref=updated.get("id"), data={"mode": "period_end"})
-                return ActionResult("done", "Subscription set to cancel at end of current billing period", updated.get("id"))
+            if row:
+                action_id = row["id"]
+                c.execute(
+                    "update actions set status='pending', error=null, completed_at=null, "
+                    "executed_by=%s, ticket_id=%s, approval_id=%s where id=%s",
+                    (executed_by, ticket_id, approval_id, action_id),
+                )
             else:
-                cancelled = _plain(stripe.Subscription.cancel(sub_id, idempotency_key=key))
+                action_id = c.execute(
+                    "insert into actions (ticket_id, type, stripe_customer_id, idempotency_key, executed_by, approval_id) "
+                    "values (%s, 'cancel_subscription', %s, %s, %s, %s) returning id",
+                    (ticket_id, stripe_customer_id, key, executed_by, approval_id),
+                ).fetchone()["id"]
+
+            c.commit()
+
+            try:
+                if not sub_id:
+                    sub_id = _find_cancelable_subscription(stripe_customer_id)
+                    if not sub_id:
+                        _finish(c, action_id, ticket_id, executed_by, "failed",
+                                error="No active Stripe subscription found to cancel")
+                        c.commit()
+                        return ActionResult("failed", "No active subscription found to cancel", None)
+
+                if mode == "period_end":
+                    updated = _plain(stripe.Subscription.modify(sub_id, cancel_at_period_end=True, idempotency_key=key))
+                    _finish(c, action_id, ticket_id, executed_by, "done",
+                            stripe_ref=updated.get("id"), data={"mode": "period_end"})
+                    c.commit()
+                    return ActionResult("done", "Subscription set to cancel at end of current billing period", updated.get("id"))
+
+                # Immediate mode: execute prorated refund FIRST before cancelling the subscription in Stripe
                 refund_ref = None
-                refund_res = None
                 if refund_amount_cents > 0 and charge_id:
                     refund_res = execute_refund(
                         pool,
@@ -241,21 +298,46 @@ def execute_cancellation(
                         executed_by=executed_by,
                         approval_id=approval_id,
                         use_case="cancellation",
+                        conn=c,
                     )
                     refund_ref = refund_res.stripe_ref
+                    if refund_res.status == "blocked":
+                        _finish(c, action_id, ticket_id, executed_by, "failed",
+                                error=f"Refund blocked before cancellation: {refund_res.reason}",
+                                data={"mode": "immediate", "refund_status": "blocked", "code": refund_res.code})
+                        c.commit()
+                        return ActionResult("blocked", refund_res.reason, code=refund_res.code)
+                    if refund_res.status not in ("done", "already_done"):
+                        err_msg = refund_res.reason or refund_res.message
+                        _finish(c, action_id, ticket_id, executed_by, "failed",
+                                error=f"Prorated refund failed before cancellation: {err_msg}",
+                                data={"mode": "immediate", "refund_status": "failed", "refund_error": err_msg})
+                        c.commit()
+                        return ActionResult("failed", f"Prorated refund could not be processed: {err_msg}")
 
-                if refund_res and refund_res.status not in ("done", "already_done"):
-                    err_msg = refund_res.reason or refund_res.message
-                    _finish(conn, action_id, ticket_id, executed_by, "failed",
-                            stripe_ref=cancelled.get("id"),
-                            error=f"Subscription cancelled, but refund failed: {err_msg}",
-                            data={"mode": "immediate", "refund_status": "failed", "refund_error": err_msg})
-                    return ActionResult("failed", f"Subscription cancelled, but prorated refund could not be processed: {err_msg}", cancelled.get("id"))
+                try:
+                    cancelled = _plain(stripe.Subscription.cancel(sub_id, idempotency_key=key))
+                except stripe.InvalidRequestError as e:
+                    # If subscription was already cancelled in Stripe, verify and treat as done/already cancelled
+                    if "canceled" in str(e).lower() or "no such subscription" in str(e).lower():
+                        cancelled = {"id": sub_id, "status": "canceled", "note": str(e)}
+                    else:
+                        raise
 
-                _finish(conn, action_id, ticket_id, executed_by, "done", stripe_ref=cancelled.get("id"),
+                _finish(c, action_id, ticket_id, executed_by, "done", stripe_ref=cancelled.get("id"),
                         data={"mode": "immediate", "refund_cents": refund_amount_cents, "refund_ref": refund_ref})
+                c.commit()
                 return ActionResult("done", "Subscription cancelled immediately", cancelled.get("id"), refund_amount_cents)
 
-        except stripe.StripeError as e:
-            _finish(conn, action_id, ticket_id, executed_by, "failed", error=str(e))
-            return ActionResult("failed", f"Stripe cancellation failed: {e}")
+            except stripe.StripeError as e:
+                _finish(c, action_id, ticket_id, executed_by, "failed", error=str(e))
+                c.commit()
+                return ActionResult("failed", f"Stripe cancellation failed: {e}")
+        except Exception:
+            try:
+                c.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            _safe_unlock(c, key)

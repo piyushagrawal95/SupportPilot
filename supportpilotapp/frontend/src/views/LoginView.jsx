@@ -1,13 +1,18 @@
 import React, { useState } from "react";
 import { createPortal } from "react-dom";
-import { Lock, Mail, ArrowRight, Shield } from "lucide-react";
+import { Lock, Mail, ArrowRight, Shield, User, KeyRound } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../api";
+import PasswordChecklist from "../components/PasswordChecklist";
+import { checkPasswordRules } from "../utils/passwordRules";
 
 export default function LoginView() {
-  const { login } = useAuth();
+  const { login, registerStaff } = useAuth();
+  const [mode, setMode] = useState("signin"); // "signin" | "signup"
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -21,7 +26,20 @@ export default function LoginView() {
     setBusy(true);
     setError(null);
     try {
-      await login(email, password);
+      if (mode === "signup") {
+        if (!name.trim() || name.trim().length < 2) {
+          throw new Error("Please enter your full name (at least 2 characters).");
+        }
+        if (!checkPasswordRules(password).isValid) {
+          throw new Error("Password must be at least 8 characters and include at least 1 uppercase letter and 1 special character.");
+        }
+        if (password !== confirmPassword) {
+          throw new Error("Passwords do not match.");
+        }
+        await registerStaff(name.trim(), email.trim(), password);
+      } else {
+        await login(email, password);
+      }
     } catch (err) {
       setError(err.message || "Authentication failed. Please check your credentials.");
     } finally {
@@ -57,10 +75,47 @@ export default function LoginView() {
 
         {/* Card */}
         <div className="bg-white border border-[#d4e3f3] rounded-2xl p-6 shadow-xl">
+          {/* Sign In / Sign Up Tabs */}
+          <div className="flex bg-slate-100 p-1 rounded-xl border border-[#d4e3f3] mb-5 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setMode("signin");
+                setError(null);
+              }}
+              className={`flex-1 py-2 rounded-lg transition text-center ${
+                mode === "signin"
+                  ? "bg-white text-blue-700 shadow-sm font-bold"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Staff Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("signup");
+                setError(null);
+              }}
+              className={`flex-1 py-2 rounded-lg transition text-center flex items-center justify-center gap-1.5 ${
+                mode === "signup"
+                  ? "bg-white text-blue-700 shadow-sm font-bold"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Shield className="h-3.5 w-3.5" />
+              <span>Staff Sign Up</span>
+            </button>
+          </div>
+
           <div className="mb-4">
-            <h2 className="text-base font-semibold text-slate-900">Sign in to your account</h2>
+            <h2 className="text-base font-semibold text-slate-900">
+              {mode === "signup" ? "Create a staff agent account" : "Sign in to your account"}
+            </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Enter your registered staff email and password.
+              {mode === "signup"
+                ? "New accounts start with Agent access. You can request role upgrades after signing in."
+                : "Enter your registered staff email and password."}
             </p>
           </div>
 
@@ -71,9 +126,28 @@ export default function LoginView() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {mode === "signup" && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Full Name
+                </label>
+                <div className="relative">
+                  <User className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Priya Sharma"
+                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition"
+                  />
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Email address
+                {mode === "signup" ? "Work Email address" : "Email address"}
               </label>
               <div className="relative">
                 <Mail className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -91,13 +165,15 @@ export default function LoginView() {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="block text-xs font-medium text-slate-700">Password</label>
-                <button
-                  type="button"
-                  onClick={() => setForgotOpen(true)}
-                  className="text-xs text-blue-600 hover:text-blue-700 hover:underline"
-                >
-                  Forgot password?
-                </button>
+                {mode === "signin" && (
+                  <button
+                    type="button"
+                    onClick={() => setForgotOpen(true)}
+                    className="text-xs text-blue-600 hover:text-blue-700 hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                )}
               </div>
               <div className="relative">
                 <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -110,14 +186,42 @@ export default function LoginView() {
                   className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition"
                 />
               </div>
+              {mode === "signup" && <PasswordChecklist password={password} />}
             </div>
+
+            {mode === "signup" && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Confirm Password
+                </label>
+                <div className="relative">
+                  <KeyRound className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type="password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition"
+                  />
+                </div>
+              </div>
+            )}
 
             <button
               type="submit"
               disabled={busy}
               className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 font-semibold text-white text-sm transition shadow-md shadow-blue-600/20 disabled:opacity-50 flex items-center justify-center gap-2"
             >
-              <span>{busy ? "Signing in…" : "Sign In"}</span>
+              <span>
+                {busy
+                  ? mode === "signup"
+                    ? "Creating account…"
+                    : "Signing in…"
+                  : mode === "signup"
+                  ? "Create Agent Account"
+                  : "Sign In"}
+              </span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>

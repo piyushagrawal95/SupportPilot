@@ -39,7 +39,7 @@ SUPPORTED = ("duplicate_charge", "refund_request", "cancel_subscription")   # Bu
 
 @dataclass(frozen=True)
 class Route:
-    kind: str                      # handoff | ask | unsupported | handle
+    kind: str                      # handoff | ask | unsupported | handle | answer
     intent: str | None = None
     use_case: str | None = None
     reason: str = ""               # handoff ki wajah (staff ko ticket pe dikhegi)
@@ -49,14 +49,16 @@ class Route:
 
 def route(u: Understanding, prior_unclear: int) -> Route:
     """AI ki samajh (flags) dekh ke raasta chunta hai. Hand-off ke rules policy ke hisaab se:
-    insaan maanga, bahut gussa, legal/bank ka zikr, ya 2 koshish ke baad bhi samajh nahi aaya."""
+    insaan maanga, bahut gussa, legal/bank ka zikr, LLM down, ya 2 koshish ke baad bhi samajh nahi aaya."""
+    if getattr(u, "llm_unavailable", False):
+        return Route("handoff", reason="AI service temporarily unavailable")
     if u.asks_for_human:
         return Route("handoff", reason="customer asked for a person")
     if u.very_upset:
         return Route("handoff", reason="customer is very upset")
     if u.mentions_legal_or_bank:
         return Route("handoff", reason="customer mentioned legal action, their bank or a chargeback")
-    if "general_question" in u.intents and not any (i in PRIORITY for i in u.intents):
+    if "general_question" in u.intents and not any(i in PRIORITY for i in u.intents):
         return Route("answer")
 
     known = [i for i in PRIORITY if i in u.intents]
@@ -77,10 +79,12 @@ class Plan:
     kind: str                          # decide | no_payments | no_duplicate
     charge: ChargeFacts | None = None
     decision: Decision | None = None
+    extra_duplicates: int = 0
 
 
 def plan_refund(intent: str, charges: list[ChargeFacts], history: CustomerHistory,
-                limits: Limits, now: datetime, wants_immediate: bool = False) -> Plan:
+                limits: Limits, now: datetime, wants_immediate: bool = False,
+                target_period: str = "latest") -> Plan:
     """Stripe ke facts se kaunsa charge chunna hai, phir policy.py se faisla.
     charges naye-se-purane order me aate hain (stripe_facts.fetch_charge_facts)."""
     if not charges:
@@ -91,10 +95,13 @@ def plan_refund(intent: str, charges: list[ChargeFacts], history: CustomerHistor
         if not dups:
             return Plan("no_duplicate")
         charge = dups[0]                      # sabse purana duplicate pehle
-        return Plan("decide", charge, decide_duplicate_refund(charge, history, limits, now))
+        return Plan("decide", charge, decide_duplicate_refund(charge, history, limits, now), extra_duplicates=max(0, len(dups) - 1))
 
     if intent == "refund_request":
-        charge = charges[0]                   # sabse naya payment
+        if target_period == "previous" and len(charges) > 1:
+            charge = charges[1]               # pichle mahine / previous payment
+        else:
+            charge = charges[0]               # sabse naya payment
         return Plan("decide", charge, decide_refund_request(charge, history, limits, now))
 
     if intent == "cancel_subscription":

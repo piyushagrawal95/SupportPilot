@@ -71,9 +71,11 @@ def get_overview(_: dict = Depends(get_current_staff)):
             "order by t.created_at desc limit 8"
         ).fetchall()
 
-        # Available agents
+        # Available agents (strictly active within 90 seconds)
         available_agents = conn.execute(
-            "select id, name, email, role, availability from staff_users where availability = 'available'"
+            "select id, name, email, role, availability from staff_users "
+            "where availability = 'available' and last_seen_at is not null "
+            "and last_seen_at > now() - interval '90 seconds'"
         ).fetchall()
 
         return {

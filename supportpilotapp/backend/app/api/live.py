@@ -190,3 +190,66 @@ def send_live_agent_message(
 
         return {"ok": True, "message_id": msg_id}
 
+
+@router.post("/{ticket_id}/release")
+def release_live_chat(
+    ticket_id: int,
+    current_user: dict = Depends(require_roles(["agent", "admin"])),
+):
+    """Allows an assigned agent (or admin) to release a live chat back to the queue / human follow-up."""
+    agent_id = current_user["id"]
+    agent_name = current_user.get("name") or "Agent"
+    role = current_user.get("role")
+
+    with pool.connection() as conn:
+        t = conn.execute("select id, status, assigned_agent_id from tickets where id = %s", (ticket_id,)).fetchone()
+        if not t:
+            raise HTTPException(status_code=404, detail="Ticket not found")
+        if t["assigned_agent_id"] is not None and t["assigned_agent_id"] != agent_id and role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the assigned agent or an admin can release this chat",
+            )
+
+        conn.execute(
+            "update tickets set assigned_agent_id = null, status = 'needs_human', "
+            "handoff_reason = coalesce(handoff_reason, 'Released by live agent'), updated_at = now() where id = %s",
+            (ticket_id,),
+        )
+        msg = f"Agent {agent_name} stepped away from this chat. Your conversation is saved as ticket #{ticket_id} and our team will follow up shortly."
+        conn.execute(
+            "insert into messages (ticket_id, sender, content) values (%s, 'system', %s)",
+            (ticket_id, msg),
+        )
+        conn.execute(
+            "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'agent_released', %s, %s)",
+            (ticket_id, f"human:{agent_id}", Jsonb({"agent_id": agent_id, "agent_name": agent_name})),
+        )
+
+    return {"ok": True, "ticket_id": ticket_id, "status": "needs_human"}
+
+
+@router.get("/latest")
+def get_latest_customer_ticket(
+    customer_ref: str = Query(...),
+    _: dict = Depends(require_internal_or_staff),
+):
+    """Returns the customer's latest active (non-terminal) chat ticket so page refreshes restore the session."""
+    with pool.connection() as conn:
+        t = conn.execute(
+            """
+            select id, status, assigned_agent_id, updated_at
+            from tickets
+            where customer_ref = %s
+              and source = 'chat'
+              and status not in ('resolved_by_ai', 'closed')
+            order by updated_at desc, id desc
+            limit 1
+            """,
+            (customer_ref,),
+        ).fetchone()
+        if not t:
+            return {"ticket_id": None}
+        return dict(t)
+
+

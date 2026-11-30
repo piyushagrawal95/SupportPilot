@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { supabase } from "./supabase";
 import AuthModal from "./components/AuthModal";
 import ChatWidget from "./components/ChatWidget";
+import { initCloudNotesScrollReveal } from "./utils/scrollReveal";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -82,6 +83,10 @@ export default function App() {
   }, [selectedNoteId]);
 
   useEffect(() => {
+    return initCloudNotesScrollReveal();
+  }, []);
+
+  useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
@@ -104,11 +109,25 @@ export default function App() {
       fetch(`${API}/status`, {
         headers: { Authorization: `Bearer ${session.access_token}` },
       })
-        .then((res) => (res.ok ? res.json() : null))
+        .then(async (res) => {
+          if (res.ok) return res.json();
+          throw new Error("Status unavailable");
+        })
         .then((data) => {
           if (data) setSubscription(data);
         })
-        .catch(() => {});
+        .catch(() => {
+          setSubscription((prev) =>
+            prev.subscribed
+              ? prev
+              : {
+                  subscribed: false,
+                  plan: "Status Unavailable",
+                  price: "Retry shortly",
+                  cancel_at_period_end: false,
+                }
+          );
+        });
     } else {
       setSubscription({
         subscribed: false,

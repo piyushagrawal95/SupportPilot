@@ -100,7 +100,6 @@ This document contains the formal engineering decision entries for the 10 critic
   - Immediate instant resolution when staff members are offline.
 - **What would make you change your mind**:
   - An omnichannel telephony/video routing integration requiring synchronous WebRTC negotiation.
-  - An omnichannel telephony/video routing integration requiring synchronous WebRTC negotiation.
 
 ---
 
@@ -135,7 +134,6 @@ This document contains the formal engineering decision entries for the 10 critic
   - Throughput concurrency for autonomous refunds, as autonomous payouts are serialized through a global advisory lock (human-reviewed refunds remain non-blocking).
 - **What would make you change your mind**:
   - High-frequency transaction volumes (thousands of refunds per minute) requiring distributed Redis token bucket rate limiters.
-  - High-frequency transaction volumes (thousands of refunds per minute) requiring distributed Redis token bucket rate limiters.
 
 ---
 
@@ -163,12 +161,11 @@ This document contains the formal engineering decision entries for the 10 critic
 - **What you chose and why**:
   - **Chose Option 2**. Financial systems handling real customer funds cannot be tested on live customers. The 30-case suite ensures regression immunity with zero synthetic pass shortcuts, while watching mode lets the system build empirical trust with human approvers before switching on autonomous actions. Dedicated tests in `test_new_features.py` verify database constraints, cancellation actions, failed-payment webhooks, and prompt injection isolation.
 - **The evidence that it works**:
-  - `pytest tests/test_30_scenarios.py` and `pytest tests/test_new_features.py` execute 120+ tests with 100% pass criteria across all 5 use cases, adversarial tricks, financial caps, scheduler operations, and hand-offs with zero hardcoded pass flags.
+  - `pytest` runs 195 SupportPilot tests (159 unit/API tests including `tests/test_30_scenarios.py`, `tests/test_new_features.py`, `tests/test_bug_fixes.py`, and `tests/test_audit_fixes.py`, plus 36 Postgres integration tests when `TEST_DATABASE_URL` is set) across all 5 use cases, adversarial tricks, financial caps, scheduler operations, and hand-offs with zero hardcoded pass flags.
   - The AI Performance analytics system calculates live watching mode agreement rates (`agreed / total`) directly from human approval decisions.
   - The SupportPilot UI allows any manager to re-verify all 30 tests in one click.
 
 - **What you gave up**:
   - Instant zero-day automation; requires an initial shadow validation period for new deployment instances.
 - **What would make you change your mind**:
-  - A synthetic customer simulation sandbox capable of modeling millions of adversarial interactions prior to deployment.
   - A synthetic customer simulation sandbox capable of modeling millions of adversarial interactions prior to deployment.

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import stripe
 from fastapi import FastAPI, HTTPException
@@ -41,9 +42,29 @@ async def lifespan(app: FastAPI):
                 decided_by bigint references staff_users(id)
             );
         """)
+        conn.execute("""
+            create table if not exists approval_tokens (
+                id bigserial primary key,
+                approval_id bigint not null references approvals(id) on delete cascade,
+                approver_email text not null,
+                token_hash text not null unique,
+                created_at timestamptz not null default now(),
+                used_at timestamptz
+            );
+        """)
+        conn.execute("create index if not exists idx_approval_tokens_approval on approval_tokens(approval_id);")
+        conn.execute("alter table approvals drop constraint if exists approvals_status_check;")
+        conn.execute(
+            "alter table approvals add constraint approvals_status_check "
+            "check (status in ('pending', 'approved', 'rejected', 'expired', 'cancelled', 'failed', 'stale'));"
+        )
     sched_task = start_background_scheduler(pool)
     yield
     stop_background_scheduler(sched_task)
+    try:
+        await sched_task
+    except asyncio.CancelledError:
+        pass
     pool.close()
 
 app = FastAPI(title="SupportPilot AI", lifespan=lifespan)

@@ -1,19 +1,21 @@
 import stripe
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from app.auth import current_user
 from app.config import settings
 from app.db import pool
 
-stripe.api_key=settings.stripe_secret_key
+stripe.api_key = settings.stripe_secret_key
 
-router=APIRouter(tags=["billing"])
+router = APIRouter(tags=["billing"])
 
-def get_or_create_stripe_customer(user:dict)->str:
+
+def get_or_create_stripe_customer(user: dict) -> str:
     with pool.connection() as conn:
-        # row (agar first time h to bana denge)
-        conn.execute("insert into customers(cloudnotes_user_id,email) values(%s::uuid,%s) on conflict (cloudnotes_user_id) do nothing",(user["id"],user["email"]),)
+        conn.execute(
+            "insert into customers(cloudnotes_user_id,email) values(%s::uuid,%s) on conflict (cloudnotes_user_id) do nothing",
+            (user["id"], user["email"]),
+        )
 
-        # row lock karenge taaki do request ek sath aaye to dusri ruk jaaye
         row = conn.execute(
             "select id, stripe_customer_id from customers "
             "where cloudnotes_user_id = %s::uuid for update",
@@ -23,27 +25,27 @@ def get_or_create_stripe_customer(user:dict)->str:
         if row["stripe_customer_id"]:
             return row["stripe_customer_id"]
 
-        #Stripe customer banayenge
-        cust=stripe.Customer.create(
+        cust = stripe.Customer.create(
             email=user["email"],
-            metadata={"cloudnotes_user_id":user["id"]},
-            idempotency_key=f"create-customer-{user['id']}"
+            metadata={"cloudnotes_user_id": user["id"]},
+            idempotency_key=f"create-customer-{user['id']}",
         )
 
-        conn.execute("update customers set stripe_customer_id=%s where id=%s",(cust.id,row["id"]))
+        conn.execute("update customers set stripe_customer_id=%s where id=%s", (cust.id, row["id"]))
 
         return cust.id
+
 
 @router.post("/checkout")
 def create_checkout(user=Depends(current_user)):
     try:
-        customer_id=get_or_create_stripe_customer(user)
+        customer_id = get_or_create_stripe_customer(user)
 
-        active=stripe.Subscription.list(customer=customer_id,status="active",limit=1)
+        active = stripe.Subscription.list(customer=customer_id, status="active", limit=1)
         if active.data:
-            raise HTTPException(status_code=409,detail="You already have an active subscription")
+            raise HTTPException(status_code=409, detail="You already have an active subscription")
 
-        session=stripe.checkout.Session.create(
+        session = stripe.checkout.Session.create(
             mode="subscription",
             customer=customer_id,
             line_items=[{"price": settings.stripe_price_id, "quantity": 1}],
@@ -51,15 +53,15 @@ def create_checkout(user=Depends(current_user)):
             cancel_url=f"{settings.frontend_url}/?checkout=cancelled",
         )
     except stripe.StripeError:
-        raise HTTPException(status_code=502,detail="Payment Provider error,please try again")
-    
+        raise HTTPException(status_code=502, detail="Payment Provider error,please try again")
 
-    return {"url":session.url}
+    return {"url": session.url}
 
 
 @router.get("/status")
 def get_billing_status(user=Depends(current_user)):
-    """Returns real subscription status from Stripe (Bug 27 fix)."""
+    """Returns real subscription status from Stripe including active, past_due, and trialing.
+    Never silently falls back to Free Tier on Stripe API errors."""
     with pool.connection() as conn:
         row = conn.execute(
             "select stripe_customer_id from customers where cloudnotes_user_id = %s::uuid",
@@ -71,27 +73,43 @@ def get_billing_status(user=Depends(current_user)):
             "subscribed": False,
             "plan": "Free Tier",
             "price": "$0 / month",
+            "billing_status": "none",
+            "past_due": False,
             "cancel_at_period_end": False,
         }
 
     cust_id = row["stripe_customer_id"]
     try:
-        subs = stripe.Subscription.list(customer=cust_id, status="active", limit=1)
-        if subs.data:
-            sub = subs.data[0]
-            return {
-                "subscribed": True,
-                "plan": "CloudNotes Pro",
-                "price": "$20 / month",
-                "cancel_at_period_end": sub.cancel_at_period_end,
-                "current_period_end": getattr(sub, "current_period_end", None),
-            }
+        subs = stripe.Subscription.list(customer=cust_id, limit=10)
     except stripe.StripeError:
-        pass
+        raise HTTPException(
+            status_code=502,
+            detail="Could not verify your subscription status with the payment provider. Please try again.",
+        )
+
+    # Prefer active > past_due > trialing so paying customers never appear as Free Tier
+    by_priority = {"active": 0, "past_due": 1, "trialing": 2}
+    matching = [s for s in (subs.data or []) if getattr(s, "status", None) in by_priority]
+    matching.sort(key=lambda s: by_priority[s.status])
+
+    if matching:
+        sub = matching[0]
+        is_past_due = sub.status == "past_due"
+        return {
+            "subscribed": True,
+            "plan": "CloudNotes Pro (Past Due)" if is_past_due else "CloudNotes Pro",
+            "price": "$20 / month",
+            "billing_status": sub.status,
+            "past_due": is_past_due,
+            "cancel_at_period_end": getattr(sub, "cancel_at_period_end", False),
+            "current_period_end": getattr(sub, "current_period_end", None),
+        }
 
     return {
         "subscribed": False,
         "plan": "Free Tier",
         "price": "$0 / month",
+        "billing_status": "inactive",
+        "past_due": False,
         "cancel_at_period_end": False,
     }

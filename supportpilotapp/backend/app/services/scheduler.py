@@ -1,15 +1,52 @@
 import asyncio
 import logging
+import stripe
 from psycopg.types.json import Jsonb
 from app.core.config import settings
 from app.services import emailer
 
 log = logging.getLogger(__name__)
 
+
+def _resolve_approver_emails(conn) -> list[str]:
+    stg = conn.execute("select approver_emails from settings where id = 1").fetchone()
+    if stg and (isinstance(stg, dict) or hasattr(stg, "get")) and stg.get("approver_emails"):
+        emails = [e.strip() for e in stg["approver_emails"] if e and e.strip()]
+        if emails:
+            return emails
+
+    rows = conn.execute("select email from staff_users where role = 'approver' order by id asc").fetchall()
+    emails = [r["email"].strip() for r in rows if r.get("email") and r["email"].strip()]
+    if emails:
+        return emails
+
+    admin_rows = conn.execute("select email from staff_users where role = 'admin' order by id asc").fetchall()
+    return [r["email"].strip() for r in admin_rows if r.get("email") and r["email"].strip()]
+
+
+def _resolve_admin_emails(conn) -> list[str]:
+    rows = conn.execute("select email from staff_users where role = 'admin' order by id asc").fetchall()
+    return [r["email"].strip() for r in rows if r.get("email") and r["email"].strip()]
+
+
+def _all_linked_tids(primary_tid: int, evidence: dict | None) -> list[int]:
+    tids = [int(primary_tid)]
+    for raw in (evidence or {}).get("linked_ticket_ids") or []:
+        try:
+            v = int(raw)
+            if v not in tids:
+                tids.append(v)
+        except (TypeError, ValueError):
+            continue
+    return tids
+
+
 def _perform_sync_checks(pool):
-    """Synchronous worker running on threadpool to avoid blocking FastAPI event loop."""
+    """Synchronous worker running on threadpool; collects emails inside DB transaction and dispatches after release."""
+    email_jobs: list[dict] = []
+
     with pool.connection() as conn:
-        # 1. Check live chat 2-minute timeouts (Bug 12 & 18)
+        # 1. Check live chat 2-minute timeouts
         timed_out_tickets = conn.execute(
             """
             update tickets
@@ -28,7 +65,6 @@ def _perform_sync_checks(pool):
                 "Our team isn't available right now. I've saved our conversation "
                 f"as ticket #{tid}, and someone will email you within a few hours."
             )
-            # Insert with sender='system' so both frontend and poll widgets display it immediately (Bug 18 fix)
             conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'system', %s)", (tid, msg))
             conn.execute(
                 "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'agent_timeout', 'system', %s)",
@@ -36,25 +72,95 @@ def _perform_sync_checks(pool):
             )
             log.info("Ticket #%s timed out from waiting_for_agent to needs_human", tid)
 
-        # Dynamic email configuration (Bug 12 fix)
-        stg = conn.execute("select approver_emails from settings where id = 1").fetchone()
-        approver_email = None
-        if stg and (isinstance(stg, dict) or hasattr(stg, "get")) and stg.get("approver_emails"):
-            emails = [e for e in stg["approver_emails"] if e and e.strip()]
-            if emails:
-                approver_email = emails[0].strip()
-        if not approver_email:
-            approver_user = conn.execute(
-                "select email from staff_users where role = 'approver' order by id limit 1"
-            ).fetchone()
-            approver_email = (approver_user.get("email") if approver_user and (isinstance(approver_user, dict) or hasattr(approver_user, "get")) else None) or "anita@cloudnotes.com"
+        # 1b. Release assigned live chats if the agent went away/offline and left customer waiting (>3 min)
+        stale_assigned = conn.execute(
+            """
+            select t.id, t.assigned_agent_id
+            from tickets t
+            join staff_users su on t.assigned_agent_id = su.id
+            where t.status = 'open'
+              and t.assigned_agent_id is not null
+              and t.updated_at < now() - interval '3 minutes'
+              and (
+                su.availability = 'away'
+                or su.last_seen_at is null
+                or su.last_seen_at < now() - interval '3 minutes'
+              )
+              and (
+                select sender from messages where ticket_id = t.id order by id desc limit 1
+              ) = 'customer'
+            """
+        ).fetchall()
 
-        admin_user = conn.execute(
-            "select email from staff_users where role = 'admin' order by id limit 1"
-        ).fetchone()
-        admin_email = (admin_user.get("email") if admin_user and (isinstance(admin_user, dict) or hasattr(admin_user, "get")) else None) or "rahul@cloudnotes.com"
+        for sa in stale_assigned:
+            tid = sa["id"]
+            conn.execute(
+                "update tickets set assigned_agent_id = null, status = 'needs_human', "
+                "handoff_reason = 'Assigned agent went offline / did not respond', updated_at = now() "
+                "where id = %s",
+                (tid,),
+            )
+            msg = (
+                f"Our support agent appears to be unavailable right now. I've saved our conversation as ticket #{tid} "
+                "and placed it in our priority queue so another team member can follow up shortly."
+            )
+            conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'system', %s)", (tid, msg))
+            conn.execute(
+                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'agent_unassigned_timeout', 'system', %s)",
+                (tid, Jsonb({"previous_agent_id": sa["assigned_agent_id"], "reason": "Assigned agent went offline"})),
+            )
 
-        # 2. Check 12-hour pending approval reminders (Bug 18)
+        # 2. 48-hour approval expiry sweep: mark expired, move linked tickets to needs_human, inform customer
+        expired_approvals = conn.execute(
+            """
+            update approvals
+            set status = 'expired'
+            where status = 'pending'
+              and expires_at < now()
+            returning id, ticket_id, amount_cents, action_type, evidence
+            """
+        ).fetchall()
+
+        for exp in expired_approvals:
+            aid = exp["id"]
+            tids = _all_linked_tids(exp["ticket_id"], exp.get("evidence"))
+            cust_rows = conn.execute(
+                "select t.id as ticket_id, c.email from tickets t "
+                "left join customers c on t.customer_id = c.id where t.id = any(%s)",
+                (tids,),
+            ).fetchall()
+            email_by_tid = {cr["ticket_id"]: cr["email"] for cr in cust_rows if cr.get("email")}
+
+            for tid in tids:
+                conn.execute(
+                    "update tickets set status = 'needs_human', "
+                    "handoff_reason = coalesce(handoff_reason, 'Approval request expired after 48 hours'), "
+                    "updated_at = now() where id = %s and status = 'waiting_for_approval'",
+                    (tid,),
+                )
+                msg = (
+                    f"Your request on ticket #{tid} took longer than expected for approval, so I've escalated it to our senior support team. "
+                    "Someone will review it and follow up with you by email shortly."
+                )
+                conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, msg))
+                conn.execute(
+                    "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_expired', 'system', %s)",
+                    (tid, Jsonb({"approval_id": aid, "action_type": exp.get("action_type")})),
+                )
+                if tid in email_by_tid:
+                    email_jobs.append({
+                        "dedupe_key": f"ticket:{tid}:approval_expired",
+                        "to_email": email_by_tid[tid],
+                        "subject": f"Update on your request #{tid}",
+                        "text": f"{msg}\n\nTicket #{tid}\nCloudNotes Support",
+                        "ticket_id": tid,
+                    })
+
+        # Dynamic email resolution (NO fake hardcoded fallbacks)
+        approver_emails = _resolve_approver_emails(conn)
+        admin_emails = _resolve_admin_emails(conn)
+
+        # 3. Check 12-hour pending approval reminders (send to ALL configured approvers)
         approvals_12h = conn.execute(
             """
             select a.id, a.ticket_id, a.amount_cents, a.token_hash, a.created_at
@@ -68,27 +174,29 @@ def _perform_sync_checks(pool):
             """
         ).fetchall()
 
-        for app in approvals_12h:
-            aid = app["id"]
-            tid = app["ticket_id"]
-            amt = f"${(app['amount_cents'] or 0)/100:.2f}"
-            emailer.send_once(
-                pool,
-                dedupe_key=f"approval_reminder:{aid}",
-                to_email=approver_email,
-                subject=f"Reminder: Approval pending for ticket #{tid} ({amt})",
-                text=f"Hello Approver,\n\nApproval #{aid} for ticket #{tid} ({amt}) has been pending for over 12 hours.\n"
-                     f"Please review and decide in SupportPilot: {settings.frontend_url}/approvals\n\nSupportPilot Automated Governance",
-                ticket_id=tid,
-            )
-            conn.execute(
-                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_reminder_sent', 'system', %s)",
-                (tid, Jsonb({"approval_id": aid, "hours_pending": 12, "sent_to": approver_email})),
-            )
-            log.info("Approval #%s 12-hour reminder sent to %s", aid, approver_email)
+        if approver_emails:
+            for app in approvals_12h:
+                aid = app["id"]
+                tid = app["ticket_id"]
+                amt = f"${(app['amount_cents'] or 0)/100:.2f}"
+                for target_email in approver_emails:
+                    email_jobs.append({
+                        "dedupe_key": f"approval_reminder:{aid}:{target_email}",
+                        "to_email": target_email,
+                        "subject": f"Reminder: Approval pending for ticket #{tid} ({amt})",
+                        "text": (
+                            f"Hello {target_email},\n\nApproval #{aid} for ticket #{tid} ({amt}) has been pending for over 12 hours.\n"
+                            f"Please review and decide in SupportPilot: {settings.frontend_url}/approvals\n\nSupportPilot Automated Governance"
+                        ),
+                        "ticket_id": tid,
+                    })
+                conn.execute(
+                    "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_reminder_sent', 'system', %s)",
+                    (tid, Jsonb({"approval_id": aid, "hours_pending": 12, "sent_to": approver_emails})),
+                )
+                log.info("Approval #%s 12-hour reminder queued for %s", aid, approver_emails)
 
-        # 3. Check 24-hour pending approval admin escalations (Bug 14 & 18 fix)
-        # Approval expiry is 48 hours, so admin receives escalation at 24 hours while approval is still fully active
+        # 4. Check 24-hour pending approval admin escalations (send to ALL admins)
         approvals_24h = conn.execute(
             """
             select a.id, a.ticket_id, a.amount_cents, a.created_at
@@ -102,29 +210,32 @@ def _perform_sync_checks(pool):
             """
         ).fetchall()
 
-        for app in approvals_24h:
-            aid = app["id"]
-            tid = app["ticket_id"]
-            amt = f"${(app['amount_cents'] or 0)/100:.2f}"
-            emailer.send_once(
-                pool,
-                dedupe_key=f"approval_escalation:{aid}",
-                to_email=admin_email,
-                subject=f"ESCALATION: Approval for ticket #{tid} ({amt}) overdue (>24h)",
-                text=f"Hello Administrator,\n\nApproval #{aid} for ticket #{tid} ({amt}) has remained undecided for over 24 hours.\n"
-                     f"This approval has been escalated for manager action: {settings.frontend_url}/approvals\n\nSupportPilot Escalation Service",
-                ticket_id=tid,
-            )
-            conn.execute(
-                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_escalated_to_admin', 'system', %s)",
-                (tid, Jsonb({"approval_id": aid, "hours_pending": 24, "sent_to": admin_email})),
-            )
-            log.warning("Approval #%s escalated to admin %s (>24h overdue)", aid, admin_email)
+        if admin_emails:
+            for app in approvals_24h:
+                aid = app["id"]
+                tid = app["ticket_id"]
+                amt = f"${(app['amount_cents'] or 0)/100:.2f}"
+                for target_admin in admin_emails:
+                    email_jobs.append({
+                        "dedupe_key": f"approval_escalation:{aid}:{target_admin}",
+                        "to_email": target_admin,
+                        "subject": f"ESCALATION: Approval for ticket #{tid} ({amt}) overdue (>24h)",
+                        "text": (
+                            f"Hello Administrator,\n\nApproval #{aid} for ticket #{tid} ({amt}) has remained undecided for over 24 hours.\n"
+                            f"This approval has been escalated for manager action: {settings.frontend_url}/approvals\n\nSupportPilot Escalation Service"
+                        ),
+                        "ticket_id": tid,
+                    })
+                conn.execute(
+                    "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_escalated_to_admin', 'system', %s)",
+                    (tid, Jsonb({"approval_id": aid, "hours_pending": 24, "sent_to": admin_emails})),
+                )
+                log.warning("Approval #%s escalated to admins %s (>24h overdue)", aid, admin_emails)
 
-        # 4. Check failed-payment reminder after 2 days (Bug 20 fix: Spec Example 4)
+        # 5. Check failed-payment reminder after 2 days (verify Stripe invoice is not already paid)
         unpaid_tickets = conn.execute(
             """
-            select t.id, t.customer_id, c.email as customer_email,
+            select t.id, t.customer_id, t.stripe_ref, c.email as customer_email,
                    te.data->>'invoice_url' as invoice_url
             from tickets t
             join customers c on t.customer_id = c.id
@@ -142,37 +253,65 @@ def _perform_sync_checks(pool):
         for ut in unpaid_tickets:
             tid = ut["id"]
             c_email = ut["customer_email"]
+            inv_id = ut.get("stripe_ref")
+            if inv_id:
+                try:
+                    inv = stripe.Invoice.retrieve(inv_id)
+                    inv_dict = inv.to_dict() if hasattr(inv, "to_dict") else dict(inv)
+                    if inv_dict.get("paid") or inv_dict.get("status") == "paid":
+                        conn.execute("update tickets set status = 'closed', updated_at = now() where id = %s", (tid,))
+                        conn.execute(
+                            "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'invoice_paid_detected', 'system', %s)",
+                            (tid, Jsonb({"invoice_id": inv_id})),
+                        )
+                        continue
+                except Exception:
+                    pass
+
             inv_url = ut["invoice_url"] or f"{settings.cloudnotes_frontend_url}?billing=update"
             if c_email:
-                emailer.send_once(
-                    pool,
-                    dedupe_key=f"failed_payment_reminder:{tid}",
-                    to_email=c_email,
-                    subject="Reminder: Please update payment card for CloudNotes",
-                    text=f"Hello,\n\nThis is a friendly reminder to update your payment method for your CloudNotes subscription.\n"
-                         f"Please use the following secure link to update your card:\n{inv_url}\n\n"
-                         "Thank you,\nCloudNotes Billing Support",
-                    ticket_id=tid,
-                )
+                email_jobs.append({
+                    "dedupe_key": f"failed_payment_reminder:{tid}",
+                    "to_email": c_email,
+                    "subject": "Reminder: Please update payment card for CloudNotes",
+                    "text": (
+                        "Hello,\n\nThis is a friendly reminder to update your payment method for your CloudNotes subscription.\n"
+                        f"Please use the following secure link to update your card:\n{inv_url}\n\n"
+                        "Thank you,\nCloudNotes Billing Support"
+                    ),
+                    "ticket_id": tid,
+                })
                 conn.execute(
                     "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'failed_payment_reminder_sent', 'system', %s)",
                     (tid, Jsonb({"invoice_url": inv_url})),
                 )
-                log.info("Ticket #%s sent failed-payment reminder to %s", tid, c_email)
+                log.info("Ticket #%s failed-payment reminder queued for %s", tid, c_email)
+
+    for job in email_jobs:
+        if getattr(pool, "closed", False) is True:
+            break
+        emailer.send_once(pool, **job)
+
 
 async def run_periodic_checks(pool):
-    """Background task running every 20 seconds using threadpool (Medium fix)."""
+    """Background task running every 20 seconds using threadpool."""
     while True:
         try:
+            if getattr(pool, "closed", False) is True:
+                break
             await asyncio.to_thread(_perform_sync_checks, pool)
+        except asyncio.CancelledError:
+            break
         except Exception:
             log.exception("Scheduler periodic checks encountered error")
 
         await asyncio.sleep(20)
 
+
 def start_background_scheduler(pool):
     task = asyncio.create_task(run_periodic_checks(pool))
     return task
+
 
 def stop_background_scheduler(task):
     if task:
