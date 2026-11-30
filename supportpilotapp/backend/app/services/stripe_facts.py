@@ -72,3 +72,52 @@ def fetch_charge_facts(stripe_customer_id: str) -> list[ChargeFacts]:
             continue
         facts.append(charge_to_facts(c, invoices))
     return sorted(facts, key=lambda f: f.created_at, reverse=True)
+
+
+def fetch_account_summary(conn, cloudnotes_user_id: str | None) -> str:
+    """Returns a short read-only summary of THIS logged-in customer's Stripe plan and latest payment
+    for general/plan questions. Strictly bound to authenticated cloudnotes_user_id."""
+    if not cloudnotes_user_id:
+        return "Plan: Not signed in / unknown."
+    try:
+        scid = get_stripe_customer_id(conn, cloudnotes_user_id)
+    except CustomerNotLinked:
+        return "Plan: Starter Free Tier ($0/month, up to 10 notes). No Stripe subscription linked yet."
+
+    parts: list[str] = []
+    try:
+        subs = [_plain(s) for s in stripe.Subscription.list(customer=scid, limit=5).data]
+        priority = {"active": 0, "past_due": 1, "trialing": 2, "canceled": 3}
+        subs.sort(key=lambda s: priority.get(s.get("status", ""), 99))
+        if subs:
+            sub = subs[0]
+            st = sub.get("status", "unknown")
+            cancel_end = sub.get("cancel_at_period_end", False)
+            end_ts = sub.get("current_period_end")
+            end_str = _ts(end_ts).strftime("%Y-%m-%d") if end_ts else "unknown"
+            if st in ("active", "trialing"):
+                note = f"scheduled to cancel on {end_str}" if cancel_end else f"renews on {end_str}"
+                parts.append(f"Current Plan: CloudNotes Pro ($20/month), status={st}, {note}.")
+            elif st == "past_due":
+                parts.append(f"Current Plan: CloudNotes Pro ($20/month), status=past_due (latest renewal payment failed; billing period ends {end_str}).")
+            else:
+                parts.append(f"Current Plan: Starter Free Tier (previous Pro subscription status={st}).")
+        else:
+            parts.append("Current Plan: Starter Free Tier ($0/month, no active paid subscription).")
+    except Exception:
+        parts.append("Subscription status could not be loaded from Stripe right now.")
+
+    try:
+        charges = [_plain(c) for c in stripe.Charge.list(customer=scid, limit=3).data]
+        succeeded = [c for c in charges if c.get("customer") == scid and c.get("status") == "succeeded" and c.get("paid", False)]
+        if succeeded:
+            latest = succeeded[0]
+            amt = latest["amount"] / 100
+            ref_amt = latest.get("amount_refunded", 0) / 100
+            dt = _ts(latest["created"]).strftime("%Y-%m-%d")
+            ref_txt = f", ${ref_amt:.2f} refunded" if ref_amt > 0 else ""
+            parts.append(f"Latest succeeded payment: ${amt:.2f} on {dt}{ref_txt}.")
+    except Exception:
+        pass
+
+    return " ".join(parts)

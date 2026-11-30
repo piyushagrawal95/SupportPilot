@@ -8,7 +8,7 @@ def money(cents: int) -> str:
 # ---Kaam ho gya (sirf Stripe confirm ke baad use hoga)
 def refund_done(amount_cents:int,is_duplicate:bool):
     if is_duplicate:
-        return (f"We found a duplicate charge of {money(amount_cents)} and have refunded it. It will reach your card in a few days")
+        return (f"We found a duplicate charge of {money(amount_cents)}   and have refunded it. It will reach your card in a few days")
     return (f"Your refund of {money(amount_cents)} has been issued. It will reach your card in few days")
 
 def refund_already_done(amount_cents:int) -> str:
@@ -71,17 +71,11 @@ def not_automatic_yet(ticket_id: int) -> str:
             "Someone will email you within a few hours.")
 
 
-def ask_question(question: str | None, customer_text: str = "") -> str:
+def ask_question(question:str|None, customer_text:str="")->str:
     if question:
         return question
-    t = customer_text.lower()
-    if any(k in t for k in ("pro", "feature", "pricing", "plan", "cost", "include", "tier")):
-        return (
-            "CloudNotes Pro ($20/month) includes unlimited cloud notes, instant multi-device synchronization, "
-            "AI-powered semantic search, complete revision history, and priority customer support. "
-            "I can also assist you with billing, duplicate charges, cancellations, or refunds. What would you like help with?"
-        )
-    return "I can help with billing questions, duplicate charges, refunds and cancellations. What do you need?"
+    return ("Could you tell me a little more about what you need? For example a duplicate charge,a refund, cancelling your plan or a question about pricing")
+
 
 
 def held(ticket_status: str, ticket_id: int) -> str:

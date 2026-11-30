@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { supabase } from "./supabase";
 import AuthModal from "./components/AuthModal";
 import ChatWidget from "./components/ChatWidget";
+import MarkdownView from "./components/MarkdownView";
 import { initCloudNotesScrollReveal } from "./utils/scrollReveal";
 
 const API = import.meta.env.VITE_API_URL;
@@ -50,6 +51,7 @@ export default function App() {
   // Active note editor fields
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
+  const [previewMode, setPreviewMode]=useState(true)
   const [editPinned, setEditPinned] = useState(false);
   const [editTags, setEditTags] = useState([]);
   const [tagInput, setTagInput] = useState("");
@@ -1481,14 +1483,34 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Editor Body Textarea (Bug 9, 12) */}
-                  <textarea
-                    rows={10}
-                    value={editBody}
-                    onChange={(e) => setEditBody(e.target.value)}
-                    className="w-full bg-transparent font-sans text-xs leading-relaxed text-ink focus:outline-none resize-none pt-2"
-                    placeholder="Write your note in Markdown here…"
-                  />
+                                    {/* Preview / Edit toggle */}
+                  <div className="flex gap-1 text-[11px] font-bold">
+                    <button
+                      onClick={() => setPreviewMode(true)}
+                      className={`px-3 py-1 rounded-lg ${previewMode ? "bg-accent text-white" : "bg-paper text-muted"}`}
+                    >
+                      Preview
+                    </button>
+                    <button
+                      onClick={() => setPreviewMode(false)}
+                      className={`px-3 py-1 rounded-lg ${!previewMode ? "bg-accent text-white" : "bg-paper text-muted"}`}
+                    >
+                      Edit
+                    </button>
+                  </div>
+
+                  {/* Editor Body (Bug 9, 12) */}
+                  {previewMode ? (
+                    <MarkdownView>{editBody}</MarkdownView>
+                  ) : (
+                    <textarea
+                      rows={10}
+                      value={editBody}
+                      onChange={(e) => setEditBody(e.target.value)}
+                      className="w-full bg-transparent font-sans text-xs leading-relaxed text-ink focus:outline-none resize-none pt-2"
+                      placeholder="Write your note in Markdown here…"
+                    />
+                  )}
 
                   {/* Editor Bottom Bar */}
                   <div className="flex items-center justify-between text-[11px] text-muted border-t border-line/60 pt-3 font-mono">

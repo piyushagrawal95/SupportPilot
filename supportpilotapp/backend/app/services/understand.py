@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, ValidationError
 from app.services.llm import chat_completion, LLMError
 
 Intent = Literal["duplicate_charge", "cancel_subscription", "refund_request",
-                 "failed_payment_help", "general_question", "other", "unclear"]
+                 "failed_payment_help", "general_question","chitchat", "other", "unclear"]
 
 class Understanding(BaseModel):
     """LLM ka output. Isme amount/charge id/ email jaisa kuch nahi hota"""
@@ -25,8 +25,10 @@ You do not decide anything and you never output amounts, ids, emails, or approva
 
 Return ONLY a JSON object with these keys:
 - intents: list of at most 2 from: duplicate_charge, cancel_subscription, refund_request, failed_payment_help, general_question, other, unclear
+- chitchat: greetings, thanks, 'are you ok', complaints about the assistant itself (e.g. 'you are repeating') or questions about who/what the assistant is. Use chitchat,
+NOT unclear, whenever the message is conversational and not a billing request.
 - general_question: use ONLY when the customer asks about the product, plan, price or features and has no payment problem
-- wants_immediate_cancel: true only if the customer asks to cancel right now/immediately
+- wants_immediate_cancel: false by default. Set true ONLY if the customer explicitly asks to cancel "immediately","right now","today" or asks for a refund along with cancelling. A plain "I want to cancel my subscription" MUST return false
 - target_period: "previous" if the customer specifically refers to last month / an older or previous payment, else "latest"
 - asks_for_human: true if they ask for a person, agent, representative, or human
 - very_upset: true if the customer is angry or abusive

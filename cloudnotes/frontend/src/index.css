@@ -41,3 +41,20 @@ body {
     transition: none;
   }
 }
+
+/* ---------- Markdown preview (note body) ---------- */
+.md-preview { font-size: 0.8rem; line-height: 1.7; color: var(--color-ink); }
+.md-preview h2 { font-size: 1.05rem; font-weight: 700; margin: 1.4em 0 0.5em; padding-bottom: 0.25em; border-bottom: 1px solid var(--color-line); }
+.md-preview h3 { font-size: 0.95rem; font-weight: 700; margin: 1.1em 0 0.4em; }
+.md-preview p { margin: 0.5em 0; }
+.md-preview ul { list-style: disc; padding-left: 1.25rem; margin: 0.5em 0; }
+.md-preview ol { list-style: decimal; padding-left: 1.25rem; margin: 0.5em 0; }
+.md-preview ul.contains-task-list { list-style: none; padding-left: 0; }
+.md-preview li { margin: 0.2em 0; }
+.md-preview strong { font-weight: 700; }
+.md-preview blockquote { border-left: 3px solid var(--color-accent); background: var(--color-paper); padding: 0.5em 0.9em; margin: 0.8em 0; border-radius: 0 0.5rem 0.5rem 0; }
+.md-preview table { border-collapse: collapse; width: 100%; margin: 0.8em 0; font-size: 0.75rem; }
+.md-preview th, .md-preview td { border: 1px solid var(--color-line); padding: 0.4em 0.6em; text-align: left; }
+.md-preview th { background: var(--color-paper); font-weight: 700; }
+.md-preview code { font-family: ui-monospace, monospace; background: var(--color-paper); padding: 0.1em 0.35em; border-radius: 0.25rem; }
+.md-preview input[type="checkbox"] { margin-right: 0.4em; }

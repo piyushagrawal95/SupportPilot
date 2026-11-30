@@ -1,15 +1,40 @@
 import json
+import re
 import httpx
 from fastapi import HTTPException
 from app.config import settings
 
 STYLE_INSTRUCTIONS = {
-    "notes": "Create a clear, structured markdown note with headings, concise paragraphs, key takeaways, and bullet points.",
-    "summary": "Create an executive summary note focusing on main points, core thesis, and high-impact takeaways.",
-    "action_items": "Extract and structure actionable to-do items, tasks, responsibilities, and next steps in a clear checklist.",
-    "study_guide": "Format as a comprehensive study guide with core concepts, definitions, examples, and key revision points.",
+    "notes": (
+        "Structure: start with one blockquote line '> **Summary:** ...'. Then one '## ' section per main topic; "
+        "each section opens with a one-sentence explanation followed by bullet points. "
+        "End with '## Key Takeaways' (3-5 bullets). Add '## Next Steps' only if the input contains actions."
+    ),
+    "summary": (
+        "Structure: '## Overview' (2-3 sentences), '## Key Points' (5-7 bullets, each starting with a **bold key term**), "
+        "'## Conclusion' (1-2 sentences). Keep it short and high-impact."
+    ),
+    "action_items": (
+        "Structure: group tasks under '### ' theme headings inside '## Action Items'. Every task is a checklist line: "
+        "'- [ ] **Topic/Owner:** task (deadline if given)'. Finish with '## Open Questions' only if something is unclear."
+    ),
+    "study_guide": (
+        "Structure: '## Core Concepts' (each concept is a '### ' heading, one definition sentence, then bullets), "
+        "'## Definitions' as a table (| Term | Meaning |), '## Examples' (bullets), '## Quick Revision' (5 short bullets)."
+    ),
 }
 
+FORMAT_RULES = (
+    "FORMATTING RULES for the body (follow strictly):\n"
+    "1. Use '## ' for section headings and '### ' for sub-headings. Never use a single '#'. Do not repeat the title inside the body.\n"
+    "2. Use bullet points ('- ') whenever you list 2+ parallel items, features, pros/cons or steps. "
+    "Use a numbered list only for strictly sequential steps. Use short paragraphs (max 3 sentences) for explanations.\n"
+    "3. Bold (**term**) only the key term at the start of a bullet or an important definition, never whole sentences.\n"
+    "4. Use a table only when comparing 2+ items across 2+ attributes.\n"
+    "5. Put a blank line between every block (heading, paragraph, list, table). No emojis, no intro or outro chatter, no repeated points.\n"
+    "6. Stay faithful to the user's input and do not invent facts. If the input is only a topic, give an accurate general overview.\n"
+    "7. Inside the JSON string use real line breaks (escaped as \\n). Never output HTML."
+)
 ACTION_INSTRUCTIONS = {
     "summarize": "Analyze the following note and generate a concise 3-5 bullet point Executive Summary with key highlights at the top.",
     "polish": "Polish the following note for clarity, readability, and clean Markdown structure without altering the original meaning.",
@@ -48,16 +73,63 @@ async def call_groq(messages: list[dict], max_tokens: int = 1500, json_mode: boo
     except (KeyError, IndexError):
         raise HTTPException(status_code=500, detail="Unexpected response format from AI engine.")
 
+def _extract_json(raw:str) -> dict | None:
+    raw=raw.strip()
+    if raw.startswith("```"):
+        raw=raw.strip("`").removeprefix("json").strip()
+    for candidate in (raw,raw[raw.find("{"):raw.rfind("}") +1] if "{" in raw else ""):
+        try:
+            data=json.loads(candidate)
+            if isinstance(data,dict):
+                return data
+        except Exception:
+            continue
+    return None
+
+def tidy_markdown(body: str) -> str:
+    """LLM ki formatting ki choti galtiyan code se theek karta hai, taaki note hamesha saaf dikhe."""
+    t = body.replace("\r\n", "\n").strip()
+    if "\\n" in t and "\n" not in t:            # model ne \\n double-escape kar diya
+        t = t.replace("\\n", "\n")
+    out: list[str] = []
+    prev = "blank"
+    for raw in t.split("\n"):
+        line = raw.rstrip()
+        if not line.strip():
+            kind = "blank"
+        else:
+            line = re.sub(r"^#\s+", "## ", line)       # single '#' -> '##'
+            line = re.sub(r"^\*\s+", "- ", line)       # '* ' bullets -> '- '
+            if re.match(r"^#{2,6} ", line):
+                kind = "heading"
+            elif re.match(r"^\s*(-|\d+\.)\s", line):
+                kind = "list"
+            elif line.lstrip().startswith("|"):
+                kind = "table"
+            elif line.startswith(">"):
+                kind = "quote"
+            else:
+                kind = "para"
+        if kind == "blank":
+            if out and out[-1] == "":
+                continue
+        elif prev != "blank" and (kind != prev or kind == "heading"):
+            out.append("")                              # alag-alag block ke beech blank line
+        out.append(line if kind != "blank" else "")
+        prev = kind
+    return "\n".join(out).strip() + "\n"
+
 
 async def generate_note_from_ai(prompt: str, style: str = "notes") -> dict:
     style_guide = STYLE_INSTRUCTIONS.get(style, STYLE_INSTRUCTIONS["notes"])
     system_prompt = (
         "You are an expert AI note-taking copilot for CloudNotes. "
-        "Transform the user's input topic, rough text, or meeting transcript into a structured markdown note. "
+        "Transform the user's input topic, rough text, or meeting transcript into a well-organised markdown note. "
         f"Style directive: {style_guide}\n\n"
-        "You must respond with a valid JSON object containing exactly these fields:\n"
+        f"{FORMAT_RULES}\n\n"
+        "Respond with a valid JSON object containing exactly these fields:\n"
         "- \"title\": A concise, professional title (string, max 60 chars)\n"
-        "- \"body\": Rich formatted markdown note content (string, using ##, bullet points, bold terms, code/tables if applicable)\n"
+        "- \"body\": The markdown note (string) following the structure and formatting rules above\n"
         "- \"tags\": Array of 2 to 5 relevant lowercase tag strings without '#'\n"
         "Ensure valid json output."
     )
@@ -66,21 +138,19 @@ async def generate_note_from_ai(prompt: str, style: str = "notes") -> dict:
     raw = await call_groq([
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
-    ], max_tokens=1500, json_mode=True)
+    ], max_tokens=3000, json_mode=True)
 
-    try:
-        data = json.loads(raw.strip())
-        return {
-            "title": str(data.get("title", "AI Generated Note"))[:200],
-            "body": str(data.get("body", "")),
-            "tags": [str(t).strip().lower().replace("#", "") for t in data.get("tags", []) if str(t).strip()][:5],
-        }
-    except Exception:
-        # Fallback if json parsing fails
-        return {
-            "title": prompt.strip()[:60] or "AI Generated Note",
-            "body": raw.strip(),
-            "tags": ["ai", "notes"],
+    data=_extract_json(raw)
+    if data is None:
+        #JSON toot gaya
+        raw=await call_groq([
+            {"role": "system", "content": "You are an expert note writer. Return ONLY clean markdown, no JSON.\n\n" + FORMAT_RULES + f"\n\nStyle directive: {style_guide}"},
+            {"role": "user", "content": f"Write a complete note about:\n\n{prompt}"},
+        ], max_tokens=3000, json_mode=False)
+        return{
+            "title":str(data.get("title","AI Generated Note"))[:200],
+            "body":tidy_markdown(str(data.get("body",""))),
+            "tags":[str(t).strip().lower().replace("#","") for t in (data.get("tags") or []) if str(t).strip()][:5],
         }
 
 

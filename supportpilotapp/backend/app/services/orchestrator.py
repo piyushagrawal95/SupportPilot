@@ -20,7 +20,7 @@ from app.services import actions, email_templates, emailer, limits, replies
 from app.services.actions import _log
 from app.services.limits import load_history, load_limits
 from app.services.planner import plan_refund, route
-from app.services.stripe_facts import CustomerNotLinked, fetch_charge_facts, get_stripe_customer_id
+from app.services.stripe_facts import CustomerNotLinked, fetch_account_summary, fetch_charge_facts, get_stripe_customer_id
 from app.services.understand import forced_handoff_reason, understand
 from app.services.general import general_answer
 
@@ -50,8 +50,9 @@ def _end(ticket_id: int, text: str, status: str, **cols) -> dict:
         t = conn.execute(
             "update tickets set status=%s, use_case=coalesce(%s, use_case), "
             "resolved_by=coalesce(%s, resolved_by), handoff_reason=coalesce(%s, handoff_reason), "
-            "updated_at=now() where id=%s returning customer_id, customer_ref",
-            (status, cols.get("use_case"), cols.get("resolved_by"), cols.get("handoff_reason"), ticket_id)).fetchone()
+            "updated_at=case when status='waiting_for_agent' and %s='waiting_for_agent' then updated_at else now() end "
+            "where id=%s returning customer_id, customer_ref",
+            (status, cols.get("use_case"), cols.get("resolved_by"), cols.get("handoff_reason"), status, ticket_id)).fetchone()
 
         # Email only on terminal or critical waiting states, never during live chat or waiting_for_agent
         EMAILABLE_STATUSES = {"resolved_by_ai", "needs_human", "waiting_for_customer", "waiting_for_approval"}
@@ -229,10 +230,13 @@ def run(ticket_id: int) -> Iterator[dict]:
             log.exception("could not even record the error for ticket %s", ticket_id)
             yield {"type": "reply", "text": replies.system_error(ticket_id), "ticket_status": "needs_human"}
 
-def _answer_general(ticket_id: int, text: str, status: str, history:list|None=None) -> Iterator[dict]:
+def _answer_general(ticket_id: int, text: str, status: str,
+                    history: list | None = None, customer_ref: str | None = None) -> Iterator[dict]:
     """Product ka general jawab. Ticket ka status nahi badalta"""
     try:
-        reply = general_answer(text,history)
+        with pool.connection() as conn:
+            account_summary = fetch_account_summary(conn, customer_ref)
+        reply = general_answer(text, history, account_summary)
     except Exception:
         log.exception("general answer failed for ticket %s", ticket_id)
         reply = replies.held(status, ticket_id) if status in HELD else replies.not_automatic_yet(ticket_id)
@@ -245,8 +249,9 @@ def _run(ticket_id: int) -> Iterator[dict]:
         t = conn.execute("select id, status, customer_ref, assigned_agent_id from tickets where id=%s", (ticket_id,)).fetchone()
         msgs = conn.execute("select sender, content from messages where ticket_id=%s order by id", (ticket_id,)).fetchall()
         prior_unclear = conn.execute(
-            "select count(*) as n from ticket_events where ticket_id=%s and kind='unclear_try'",
-            (ticket_id,)).fetchone()["n"]
+            "select count(*) as n from ticket_events where ticket_id=%s and kind='unclear_try' "
+            "and id > coalesce((select max(id) from ticket_events where ticket_id=%s and kind='understood'), 0)",
+            (ticket_id, ticket_id)).fetchone()["n"]
 
         if t.get("assigned_agent_id") is not None:
             agent = conn.execute(
@@ -268,21 +273,13 @@ def _run(ticket_id: int) -> Iterator[dict]:
         yield _handoff(ticket_id, "Previously assigned agent went offline")
         return
 
-    if t["status"] == "waiting_for_agent":
-        yield _end(
-            ticket_id,
-            "Thanks for your patience! Your message has been received and our next available support agent will assist you shortly.",
-            "waiting_for_agent",
-        )
-        return
-
     # Ticket pehle se insaan ke paas hai: dobara process nahi, bas sach status
     if t["status"] in HELD:
         held_text = msgs[-1]["content"]
         if forced_handoff_reason(held_text) is None:
             hu = understand(msgs[:-1], held_text)
             if not getattr(hu, "llm_unavailable", False) and route(hu, 0).kind == "answer":
-                yield from _answer_general(ticket_id, held_text, t["status"],msgs[:-1])
+                yield from _answer_general(ticket_id, held_text, t["status"], msgs[:-1], t.get("customer_ref"))
                 return
             yield _end(ticket_id, replies.held(t["status"], ticket_id), t["status"])
             return
@@ -301,6 +298,9 @@ def _run(ticket_id: int) -> Iterator[dict]:
     _save_understanding(ticket_id, u.model_dump())
 
     r = route(u, prior_unclear)
+    if r.kind != "ask":
+        with pool.connection() as conn:
+            _log(conn, ticket_id, "understood", "ai", {"kind": r.kind})
     if r.kind == "handoff":
         yield _handoff(ticket_id, r.reason)
     elif r.kind == "ask":
@@ -311,7 +311,7 @@ def _run(ticket_id: int) -> Iterator[dict]:
         yield _end(ticket_id, replies.not_automatic_yet(ticket_id), "needs_human",
                    use_case=r.use_case, handoff_reason=f"{r.intent} is not handled automatically yet")
     elif r.kind == "answer":
-        yield from _answer_general(ticket_id, text, t["status"],history)
+        yield from _answer_general(ticket_id, text, t["status"], history, t.get("customer_ref"))
     else:
         yield from _handle_refund(ticket_id, t["customer_ref"], r, u)
 
