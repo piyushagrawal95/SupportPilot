@@ -229,10 +229,10 @@ def run(ticket_id: int) -> Iterator[dict]:
             log.exception("could not even record the error for ticket %s", ticket_id)
             yield {"type": "reply", "text": replies.system_error(ticket_id), "ticket_status": "needs_human"}
 
-def _answer_general(ticket_id: int, text: str, status: str) -> Iterator[dict]:
+def _answer_general(ticket_id: int, text: str, status: str, history:list|None=None) -> Iterator[dict]:
     """Product ka general jawab. Ticket ka status nahi badalta"""
     try:
-        reply = general_answer(text)
+        reply = general_answer(text,history)
     except Exception:
         log.exception("general answer failed for ticket %s", ticket_id)
         reply = replies.held(status, ticket_id) if status in HELD else replies.not_automatic_yet(ticket_id)
@@ -282,7 +282,7 @@ def _run(ticket_id: int) -> Iterator[dict]:
         if forced_handoff_reason(held_text) is None:
             hu = understand(msgs[:-1], held_text)
             if not getattr(hu, "llm_unavailable", False) and route(hu, 0).kind == "answer":
-                yield from _answer_general(ticket_id, held_text, t["status"])
+                yield from _answer_general(ticket_id, held_text, t["status"],msgs[:-1])
                 return
             yield _end(ticket_id, replies.held(t["status"], ticket_id), t["status"])
             return
@@ -311,7 +311,7 @@ def _run(ticket_id: int) -> Iterator[dict]:
         yield _end(ticket_id, replies.not_automatic_yet(ticket_id), "needs_human",
                    use_case=r.use_case, handoff_reason=f"{r.intent} is not handled automatically yet")
     elif r.kind == "answer":
-        yield from _answer_general(ticket_id, text, t["status"])
+        yield from _answer_general(ticket_id, text, t["status"],history)
     else:
         yield from _handle_refund(ticket_id, t["customer_ref"], r, u)
 

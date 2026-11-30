@@ -137,6 +137,7 @@ export default function ChatWidget({ session }) {
           } else if (m.sender === "system") {
             loaded.push({ id: m.id, from: "system", text: m.content });
           } else {
+            if (!m.content?.trim()) return;   // purane khali AI messages na dikhao
             loaded.push({
               id: m.id,
               from: "bot",
@@ -286,13 +287,23 @@ export default function ChatWidget({ session }) {
           else if (ev.type === "status") patchBot((msg) => ({ ...msg, note: ev.text }));
           else if (ev.type === "token") patchBot((msg) => ({ ...msg, note: null, text: msg.text + ev.text }));
           else if (ev.type === "done") {
-            patchBot((msg) => ({
-              ...msg,
-              id: ev.message_id || msg.id,
-              pending: false,
-              note: null,
-              badge: STATUS_LABEL[ev.ticket_status],
-            }));
+            setMessages((m) =>
+              m.flatMap((x) => {
+                if (x.localId !== localId) return [x];
+                if (!x.text) {
+                  // AI chup hai kyunki live agent chat sambhal raha hai.
+                  // Khali bubble ki jagah sach batao: message agent tak pahunch gaya.
+                  return [{ from: "system", text: "Message sent to our agent." }];
+                }
+                return [{
+                  ...x,
+                  id: ev.message_id || x.id,
+                  pending: false,
+                  note: null,
+                  badge: STATUS_LABEL[ev.ticket_status],
+                }];
+              })
+            );
             if (ev.message_id) {
               setLastMsgId((prev) => Math.max(prev, ev.message_id));
             }
