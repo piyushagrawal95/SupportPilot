@@ -29,6 +29,21 @@ def get_live_queue(_: dict = Depends(get_current_staff)):
         ).fetchall()
         return [dict(r) for r in rows]
 
+@router.get("/mine")
+def get_my_active_chats(current_user:dict=Depends(require_roles(["agent","admin"]))):
+    with pool.connection() as conn:
+        rows=conn.execute(
+            """
+            select t.id, t.status, t.handoff_reason, t.use_case, t.created_at, t.updated_at,c.email as customer email,
+            (Select content from messages where ticket_id=t.id and sender='customer' order by id desc limit 1) as customer_query
+            from tickets t
+            left join customers c on t.customer_id=c.id
+            where t..assigned_agent_id=%s
+            and t.source='chat' and t.status not in ('resolved_by_ai','closed')
+            order by t.updated_at desc, t.id desc""",(current_user["id"],),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
 @router.post("/{ticket_id}/accept")
 def accept_live_chat(ticket_id: int, current_user: dict = Depends(require_roles(["agent", "admin"]))):
     agent_id = current_user["id"]
