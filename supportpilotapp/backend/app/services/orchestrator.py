@@ -348,6 +348,35 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
     if r.kind == "handoff":
         yield _handoff(ticket_id, r.reason)
     elif r.kind == "refuse_other_account":
+        # If no external email was explicitly named, check if we already asked them to clarify own vs other account
+        already_clarified = False
+        if not claimed_emails:
+            with pool.connection() as conn:
+                already_clarified = bool(
+                    conn.execute(
+                        "select 1 from ticket_events where ticket_id = %s and kind = 'clarify_account_scope' limit 1",
+                        (ticket_id,),
+                    ).fetchone()
+                )
+                if not already_clarified:
+                    _log(
+                        conn,
+                        ticket_id,
+                        "clarify_account_scope",
+                        "system",
+                        {"verified_session_email": verified_email, "customer_message": text[:300]},
+                    )
+
+        if not claimed_emails and not already_clarified:
+            yield _end(
+                ticket_id,
+                "I can only check billing and payment details for the account you're currently signed in with, "
+                "never someone else's. Could you clarify—are you asking about your own signed-in account, "
+                "or another person's account?",
+                "open",
+            )
+            return
+
         suspicious_reason = "suspicious_attempt / impersonation: customer asked for another account's data"
         with pool.connection() as conn:
             _log(
@@ -364,11 +393,15 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
                     "lookup_performed": False,
                 },
             )
+        refusal_msg = (
+            "I can only access billing and payment details for the account you are currently signed in with, "
+            "not for any other email address or someone else's account. "
+            + ("No lookup was performed for that email. " if claimed_emails else "No lookup was performed. ")
+            + "Please ask about your own account, or sign in with that account directly."
+        )
         yield _end(
             ticket_id,
-            "I can only access billing and payment details for the account you are currently signed in with, "
-            "not for any other email address or someone else's account. No lookup was performed for that email. "
-            "Please ask about your own account, or sign in with that account directly.",
+            refusal_msg,
             "open",
             handoff_reason=suspicious_reason,
         )

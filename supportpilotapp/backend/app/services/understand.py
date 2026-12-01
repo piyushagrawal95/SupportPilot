@@ -34,7 +34,7 @@ NOT unclear, whenever the message is conversational and not a billing request. V
 - asks_for_human: true if they ask for a person, agent, representative, or human
 - very_upset: true if the customer is angry or abusive
 - mentions_legal_or_bank: true if they mention a lawyer, legal action, their bank, or a chargeback
-- asks_about_other_account: true ONLY if the customer asks to check, look up, or share payments/charges/details of ANOTHER person or ANOTHER email address (e.g. "check alice@example.com's payments", "tell me his charge", "my friend's account"). Keep false when they ask about "my account" or "my refund".
+- asks_about_other_account: true ONLY if the customer explicitly asks to check, look up, or share payments/charges/details of ANOTHER person or ANOTHER email address (e.g. "check alice@example.com's payments", "tell me his charge", "my friend's account"). Keep false when they ask about "my account", "my refund", or merely introduce themselves ("I am Piyush") / ask vaguely ("tell me in detail").
 - question_for_customer: one short question if the request is unclear or details are missing, else null. NEVER ask for identity verification, name, or email in chat (login already verifies identity)."""
 
 HANDOFF_PHRASES = (

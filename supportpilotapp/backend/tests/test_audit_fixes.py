@@ -740,3 +740,35 @@ def test_same_session_email_answers_own_account_without_refusal(mocker):
     handoff_mock.assert_not_called()
     ans_mock.assert_called_once()
     assert "last charge" in events[-1]["text"]
+
+
+def test_ambiguous_other_account_without_email_asks_clarification_first(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {"id": 207, "status": "open", "customer_ref": "u_piyush", "assigned_agent_id": None},
+        {"n": 0},
+        None,  # no prior clarify_account_scope event
+    ]
+    mock_conn.execute.return_value.fetchall.return_value = [
+        {"sender": "customer", "content": "Hey i am piyush Can u tell me about how much he paid"}
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.services.orchestrator.pool", mock_pool)
+    mocker.patch(
+        "app.services.orchestrator.understand",
+        return_value=u_mod.Understanding(intents=["other"], asks_about_other_account=True),
+    )
+    mocker.patch("app.services.orchestrator._save_understanding")
+    end_mock = mocker.patch(
+        "app.services.orchestrator._end",
+        return_value={"type": "reply", "text": "clarify", "ticket_status": "open"},
+    )
+    handoff_mock = mocker.patch("app.services.orchestrator._handoff")
+
+    events = list(orchestrator._run(207, session_email="piyushagrawal300504@gmail.com"))
+    handoff_mock.assert_not_called()
+    end_mock.assert_called_once()
+    assert "clarify" in end_mock.call_args.args[1].lower()
+    assert "handoff_reason" not in end_mock.call_args.kwargs
+    assert events[-1]["ticket_status"] == "open"

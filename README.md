@@ -73,7 +73,7 @@ npm run dev
 
 ## 🧪 Running the Automated Verification Suite
 
-Run all 210 SupportPilot backend tests (174 unit/API tests + 36 Postgres integration tests when `TEST_DATABASE_URL` is configured) and the 30 scenario verification suite from the terminal:
+Run all 211 SupportPilot backend tests (175 unit/API tests + 36 Postgres integration tests when `TEST_DATABASE_URL` is configured) and the 30 scenario verification suite from the terminal:
 ```powershell
 cd C:\Users\astrea\Desktop\cloudnotes\supportpilot\supportpilotapp\backend
 python -m pytest tests/test_30_scenarios.py -v
