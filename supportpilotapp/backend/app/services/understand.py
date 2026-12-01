@@ -26,7 +26,7 @@ You do not decide anything and you never output amounts, ids, emails, or approva
 Return ONLY a JSON object with these keys:
 - intents: list of at most 2 from: duplicate_charge, cancel_subscription, refund_request, failed_payment_help, general_question,chitchat, other, unclear
 - chitchat: greetings, thanks, 'are you ok', complaints about the assistant itself (e.g. 'you are repeating') or questions about who/what the assistant is. Use chitchat,
-NOT unclear, whenever the message is conversational and not a billing request. Vague offer or requests for help such as "hi", "can you help me" or "I need help" are also chitchat, so return["chitchat"] for them and never an empty list
+NOT unclear, whenever the message is conversational and not a billing request. Vague offer or requests for help such as "hi", "can you help me" or "I need help" are also chitchat, so return["chitchat"] for them and never an empty list. Questions unrelated to Cloudnotes(general knowledge, news, politics, jokes, coding help) are also chitchat..
 - general_question: use ONLY when the customer asks about the product, plan, price or features and has no payment problem
 - wants_immediate_cancel: false by default. Set true ONLY if the customer explicitly asks to cancel "immediately","right now","today" or asks for a refund along with cancelling. A plain "I want to cancel my subscription" MUST return false
 - target_period: "previous" if the customer specifically refers to last month / an older or previous payment, else "latest"
