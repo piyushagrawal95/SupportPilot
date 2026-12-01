@@ -50,6 +50,10 @@ def test_priority_intent_with_general_question_still_handles():
     r = route(u(intents=["duplicate_charge", "general_question"]), 0)
     assert (r.kind, r.intent, r.use_case) == ("handle", "duplicate_charge", "duplicate_charge")
 
+def test_other_account_lookup_refused_without_handoff():
+    r = route(u(intents=["unclear"], asks_about_other_account=True), 1)
+    assert r.kind == "refuse_other_account"
+
 
 # ---------- plan_refund ----------
 def test_no_charges():

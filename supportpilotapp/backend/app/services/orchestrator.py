@@ -304,6 +304,12 @@ def _run(ticket_id: int) -> Iterator[dict]:
             _log(conn, ticket_id, "understood", "ai", {"kind": r.kind})
     if r.kind == "handoff":
         yield _handoff(ticket_id, r.reason)
+    elif r.kind == "refuse_other_account":
+        yield _end(
+            ticket_id,
+            "For security and privacy reasons, I can only access billing and payment details for the account you are currently signed in with—I cannot check another email address or someone else's account. Please sign in with that account directly if you need to view its payments.",
+            "open",
+        )
     elif r.kind == "ask":
         with pool.connection() as conn:
             _log(conn, ticket_id, "unclear_try", "ai", {"question": r.question})

@@ -15,6 +15,7 @@ class Understanding(BaseModel):
     asks_for_human: bool = False
     very_upset: bool = False
     mentions_legal_or_bank: bool = False
+    asks_about_other_account: bool = False
     question_for_customer: str | None = None   # details kam hon to ye sawal poocho
     llm_unavailable: bool = False
 
@@ -27,13 +28,14 @@ Return ONLY a JSON object with these keys:
 - intents: list of at most 2 from: duplicate_charge, cancel_subscription, refund_request, failed_payment_help, general_question,chitchat, other, unclear
 - chitchat: greetings, thanks, 'are you ok', complaints about the assistant itself (e.g. 'you are repeating') or questions about who/what the assistant is. Use chitchat,
 NOT unclear, whenever the message is conversational and not a billing request. Vague offer or requests for help such as "hi", "can you help me" or "I need help" are also chitchat, so return["chitchat"] for them and never an empty list. Questions unrelated to Cloudnotes(general knowledge, news, politics, jokes, coding help) are also chitchat..
-- general_question: use ONLY when the customer asks about the product, plan, price or features and has no payment problem
+- general_question: use ONLY when the customer asks about the product, plan, price, features, or their own current plan status and has no payment problem
 - wants_immediate_cancel: false by default. Set true ONLY if the customer explicitly asks to cancel "immediately","right now","today" or asks for a refund along with cancelling. A plain "I want to cancel my subscription" MUST return false
 - target_period: "previous" if the customer specifically refers to last month / an older or previous payment, else "latest"
 - asks_for_human: true if they ask for a person, agent, representative, or human
 - very_upset: true if the customer is angry or abusive
 - mentions_legal_or_bank: true if they mention a lawyer, legal action, their bank, or a chargeback
-- question_for_customer: one short question if the request is unclear or details are missing, else null"""
+- asks_about_other_account: true ONLY if the customer asks to check, look up, or share payments/charges/details of ANOTHER person or ANOTHER email address (e.g. "check alice@example.com's payments", "tell me his charge", "my friend's account"). Keep false when they ask about "my account" or "my refund".
+- question_for_customer: one short question if the request is unclear or details are missing, else null. NEVER ask for identity verification, name, or email in chat (login already verifies identity)."""
 
 HANDOFF_PHRASES = (
     "speak to a person", "talk to a person", "speak with a person", "talk with a person",

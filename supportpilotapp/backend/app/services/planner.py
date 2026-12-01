@@ -58,6 +58,8 @@ def route(u: Understanding, prior_unclear: int) -> Route:
         return Route("handoff", reason="customer is very upset")
     if u.mentions_legal_or_bank:
         return Route("handoff", reason="customer mentioned legal action, their bank or a chargeback")
+    if getattr(u, "asks_about_other_account", False):
+        return Route("refuse_other_account", reason="customer asked about another person's or email's account")
     if not any(i in PRIORITY for i in u.intents) and (
         "general_question" in u.intents or "chitchat" in u.intents
     ):
