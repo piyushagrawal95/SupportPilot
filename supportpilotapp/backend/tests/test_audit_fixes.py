@@ -605,6 +605,18 @@ def test_cors_preflight_allows_vercel_origin():
     assert res.headers.get("access-control-allow-origin") == "https://support-pilot-theta.vercel.app"
 
 
+def test_cors_preflight_rejects_arbitrary_vercel_subdomain():
+    res = client.options(
+        "/api/auth/register-staff",
+        headers={
+            "Origin": "https://support-pilot-evil-attacker.vercel.app",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert res.headers.get("access-control-allow-origin") is None
+
+
 def test_get_my_active_chats_sql_and_response(mocker):
     token = create_access_token({"id": 3, "email": "yash@cloudnotes.com", "role": "agent"})
     mock_conn = MagicMock()

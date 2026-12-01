@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Ticket, ArrowRight, Bell, MessageSquare } from "lucide-react";
+import { Ticket, ArrowRight, Bell, MessageSquare, CheckCircle2 } from "lucide-react";
 import { useAuth } from "./context/AuthContext";
 import Sidebar from "./components/Sidebar";
 import Header from "./components/Header";
@@ -107,10 +107,12 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [newTicketToast, setNewTicketToast] = useState(null);
   const [newMessageToast, setNewMessageToast] = useState(null);
+  const [newApprovalToast, setNewApprovalToast] = useState(null);
   const [unreadTicketsCount, setUnreadTicketsCount] = useState(0);
   const [unreadLiveChatIds, setUnreadLiveChatIds] = useState([]);
   const [requestedLiveChatId, setRequestedLiveChatId] = useState(null);
   const notifiedHandoffIdsRef = useRef(new Set());
+  const notifiedApprovalIdsRef = useRef(new Set());
   const prevMaxTicketIdRef = useRef(0);
   const prevMyChatMsgIdRef = useRef({});
   const initializedMyChatsRef = useRef(false);
@@ -145,6 +147,13 @@ export default function App() {
     const timer = setTimeout(() => setNewMessageToast(null), 8000);
     return () => clearTimeout(timer);
   }, [newMessageToast]);
+
+  // Auto-dismiss new approval toast after 10 seconds
+  useEffect(() => {
+    if (!newApprovalToast) return;
+    const timer = setTimeout(() => setNewApprovalToast(null), 10000);
+    return () => clearTimeout(timer);
+  }, [newApprovalToast]);
 
   const markLiveChatRead = (ticketId) => {
     if (!ticketId) return;
@@ -258,7 +267,36 @@ export default function App() {
         }
       }
 
-      if (ap) setPendingApprovals(ap);
+      if (ap) {
+        const canApprove = user.role === "approver" || user.role === "admin";
+        if (canApprove) {
+          const freshApprovals = ap.filter((a) => !notifiedApprovalIdsRef.current.has(a.id));
+          notifiedApprovalIdsRef.current = new Set(ap.map((a) => a.id));
+          if (freshApprovals.length > 0) {
+            const latestApp = freshApprovals[0];
+            if (soundEnabledRef.current) {
+              playHandoffChime();
+            }
+            const amountLabel =
+              latestApp.action_type === "cancel_subscription"
+                ? "Subscription Cancellation"
+                : `$${((latestApp.amount_cents || 0) / 100).toFixed(2)} Refund`;
+            triggerBrowserNotification(
+              "Approval needed",
+              `Ticket #${latestApp.ticket_id} (${amountLabel}) is waiting for your decision.`
+            );
+            setNewApprovalToast({
+              id: latestApp.id,
+              ticket_id: latestApp.ticket_id,
+              action_type: latestApp.action_type,
+              amount_cents: latestApp.amount_cents,
+              customer_email: latestApp.customer_email,
+              ai_suggestion: latestApp.ai_suggestion,
+            });
+          }
+        }
+        setPendingApprovals(ap);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -269,8 +307,10 @@ export default function App() {
       initializedMyChatsRef.current = false;
       prevMyChatMsgIdRef.current = {};
       notifiedHandoffIdsRef.current = new Set();
+      notifiedApprovalIdsRef.current = new Set();
       setMyChats([]);
       setUnreadLiveChatIds([]);
+      setNewApprovalToast(null);
       return;
     }
     fetchGlobalTelemetry();
@@ -445,114 +485,168 @@ export default function App() {
         </main>
       </div>
 
-      {/* Floating Real-time Ticket Notification Toast */}
-      {newTicketToast && (
-        <div className="fixed bottom-6 right-6 z-[9999] max-w-sm w-full bg-white border-2 border-blue-400 rounded-2xl p-4 shadow-2xl animate-in slide-in-from-bottom-5 duration-200">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="p-2.5 rounded-xl bg-blue-50 text-blue-600 mt-0.5 border border-blue-100">
-                <Ticket className="h-5 w-5" />
+      {/* Floating Real-time Notification Stack */}
+      {(newTicketToast || newMessageToast || newApprovalToast) && (
+        <div className="fixed bottom-6 right-6 z-[9999] max-w-sm w-full flex flex-col gap-3 pointer-events-none">
+          {newApprovalToast && (
+            <div className="pointer-events-auto w-full bg-white border-2 border-amber-400 rounded-2xl p-4 shadow-2xl animate-in slide-in-from-bottom-5 duration-200">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600 mt-0.5 border border-amber-200 shrink-0">
+                    <CheckCircle2 className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-xs text-slate-900">
+                        Approval Needed • Ticket #{newApprovalToast.ticket_id}
+                      </span>
+                      <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                    </div>
+                    <p className="text-xs text-slate-600 font-mono mt-0.5 truncate">
+                      {newApprovalToast.customer_email || "Customer"}
+                    </p>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                        {newApprovalToast.action_type === "cancel_subscription"
+                          ? "Cancellation"
+                          : `Refund $${((newApprovalToast.amount_cents || 0) / 100).toFixed(2)}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setNewApprovalToast(null)}
+                  className="text-slate-400 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100 shrink-0"
+                >
+                  ✕
+                </button>
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-xs text-slate-900">New Ticket #{newTicketToast.id}</span>
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                </div>
-                <p className="text-xs text-slate-600 font-mono mt-0.5 truncate max-w-[200px]">
-                  {newTicketToast.customer_email || "Customer"}
-                </p>
-                <div className="mt-1 flex items-center gap-1.5">
-                  <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
-                    {(newTicketToast.use_case || newTicketToast.source || "ticket").replace("_", " ")}
-                  </span>
-                </div>
+              <div className="mt-3 pt-2.5 border-t border-[#d4e3f3] flex items-center justify-end gap-2">
+                <button
+                  onClick={() => setNewApprovalToast(null)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Dismiss
+                </button>
+                <button
+                  onClick={() => {
+                    setSelectedTicketId(null);
+                    setActiveTab("approvals");
+                    setNewApprovalToast(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
+                >
+                  <span>Review Approval</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
-            <button
-              onClick={() => setNewTicketToast(null)}
-              className="text-slate-400 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100"
-            >
-              ✕
-            </button>
-          </div>
-          <div className="mt-3 pt-2.5 border-t border-[#d4e3f3] flex items-center justify-end gap-2">
-            <button
-              onClick={() => setNewTicketToast(null)}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800"
-            >
-              Dismiss
-            </button>
-            <button
-              onClick={() => {
-                handleSelectTicket(newTicketToast.id);
-                setNewTicketToast(null);
-              }}
-              className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
-            >
-              <span>View Ticket</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+          )}
 
-      {/* Floating Real-time Live Chat Message Notification Toast */}
-      {newMessageToast && (
-        <div
-          className={`fixed right-6 z-[9999] max-w-sm w-full bg-white border-2 border-emerald-400 rounded-2xl p-4 shadow-2xl animate-in slide-in-from-bottom-5 duration-200 ${
-            newTicketToast ? "bottom-44" : "bottom-6"
-          }`}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3 min-w-0">
-              <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 mt-0.5 border border-emerald-100 shrink-0">
-                <MessageSquare className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-xs text-slate-900">
-                    New Message • Live Chat #{newMessageToast.id}
-                  </span>
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+          {newMessageToast && (
+            <div className="pointer-events-auto w-full bg-white border-2 border-emerald-400 rounded-2xl p-4 shadow-2xl animate-in slide-in-from-bottom-5 duration-200">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 mt-0.5 border border-emerald-100 shrink-0">
+                    <MessageSquare className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-xs text-slate-900">
+                        New Message • Live Chat #{newMessageToast.id}
+                      </span>
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                    </div>
+                    <p className="text-[11px] text-slate-500 font-mono mt-0.5 truncate">
+                      {newMessageToast.customer_email || "Customer"}
+                    </p>
+                    {newMessageToast.message && (
+                      <p className="text-xs text-slate-700 mt-1.5 line-clamp-2 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                        "{newMessageToast.message}"
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-500 font-mono mt-0.5 truncate">
-                  {newMessageToast.customer_email || "Customer"}
-                </p>
-                {newMessageToast.message && (
-                  <p className="text-xs text-slate-700 mt-1.5 line-clamp-2 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
-                    "{newMessageToast.message}"
-                  </p>
-                )}
+                <button
+                  onClick={() => setNewMessageToast(null)}
+                  className="text-slate-400 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100 shrink-0"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-[#d4e3f3] flex items-center justify-end gap-2">
+                <button
+                  onClick={() => setNewMessageToast(null)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Dismiss
+                </button>
+                <button
+                  onClick={() => {
+                    setSelectedTicketId(null);
+                    setRequestedLiveChatId(newMessageToast.id);
+                    markLiveChatRead(newMessageToast.id);
+                    setActiveTab("live");
+                    setNewMessageToast(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
+                >
+                  <span>Open Chat</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
-            <button
-              onClick={() => setNewMessageToast(null)}
-              className="text-slate-400 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100 shrink-0"
-            >
-              ✕
-            </button>
-          </div>
-          <div className="mt-3 pt-2.5 border-t border-[#d4e3f3] flex items-center justify-end gap-2">
-            <button
-              onClick={() => setNewMessageToast(null)}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800"
-            >
-              Dismiss
-            </button>
-            <button
-              onClick={() => {
-                setSelectedTicketId(null);
-                setRequestedLiveChatId(newMessageToast.id);
-                markLiveChatRead(newMessageToast.id);
-                setActiveTab("live");
-                setNewMessageToast(null);
-              }}
-              className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
-            >
-              <span>Open Chat</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          )}
+
+          {newTicketToast && (
+            <div className="pointer-events-auto w-full bg-white border-2 border-blue-400 rounded-2xl p-4 shadow-2xl animate-in slide-in-from-bottom-5 duration-200">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="p-2.5 rounded-xl bg-blue-50 text-blue-600 mt-0.5 border border-blue-100">
+                    <Ticket className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-xs text-slate-900">New Ticket #{newTicketToast.id}</span>
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                    </div>
+                    <p className="text-xs text-slate-600 font-mono mt-0.5 truncate max-w-[200px]">
+                      {newTicketToast.customer_email || "Customer"}
+                    </p>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                        {(newTicketToast.use_case || newTicketToast.source || "ticket").replace("_", " ")}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setNewTicketToast(null)}
+                  className="text-slate-400 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-[#d4e3f3] flex items-center justify-end gap-2">
+                <button
+                  onClick={() => setNewTicketToast(null)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Dismiss
+                </button>
+                <button
+                  onClick={() => {
+                    handleSelectTicket(newTicketToast.id);
+                    setNewTicketToast(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
+                >
+                  <span>View Ticket</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

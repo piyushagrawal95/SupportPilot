@@ -1,4 +1,6 @@
+import asyncio
 import json
+import logging
 import threading
 import time
 from collections import defaultdict
@@ -12,6 +14,7 @@ from app.auth import current_user
 from app.config import settings
 from app.db import pool
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 _CHAT_RATE_LIMIT = 10
@@ -87,24 +90,56 @@ async def send_message(body: ChatIn, user=Depends(current_user)):
 
     # user_id sirf login token se aaya hai, body se kabhi nahi
     payload = {"user_id": user["id"], "message": body.message, "ticket_id": body.ticket_id}
+    target_url = f"{settings.supportpilot_url.rstrip('/')}/chat/message"
 
     client = httpx.AsyncClient(timeout=httpx.Timeout(60, connect=10))
-    try:
-        req = client.build_request(
-            "POST", f"{settings.supportpilot_url}/chat/message",
-            json=payload, headers={"X-Internal-Key": settings.supportpilot_key})
-        r = await client.send(req, stream=True)
-    except httpx.HTTPError:
-        await client.aclose()
-        raise HTTPException(status_code=503, detail="Support is unavailable right now. Please try again.")
+    r = None
+    for attempt in range(2):
+        try:
+            req = client.build_request(
+                "POST", target_url,
+                json=payload, headers={"X-Internal-Key": settings.supportpilot_key})
+            r = await client.send(req, stream=True)
+        except httpx.HTTPError as exc:
+            log.warning("SupportPilot connection error (attempt %s): %s", attempt + 1, exc)
+            if attempt == 0:
+                await asyncio.sleep(1.5)
+                continue
+            await client.aclose()
+            raise HTTPException(status_code=503, detail="Support is unavailable right now. Please try again.")
+
+        # Render free-tier cold start can briefly return 502/503/504 while waking up
+        if r.status_code in (502, 503, 504) and attempt == 0:
+            await r.aclose()
+            await asyncio.sleep(2.0)
+            continue
+        break
 
     # Stream shuru hone se pehle ke errors normal HTTP error ban ke jaate hain
-    if r.status_code != 200:
-        await r.aclose()
+    if r is None or r.status_code != 200:
+        status_code = r.status_code if r is not None else 502
+        err_preview = ""
+        if r is not None:
+            try:
+                err_preview = (await r.aread()).decode("utf-8", errors="ignore")[:300]
+            except Exception:
+                err_preview = ""
+            await r.aclose()
         await client.aclose()
-        if r.status_code == 404:
+        log.error("SupportPilot /chat/message failed status=%s url=%s body=%s", status_code, target_url, err_preview)
+        if status_code == 404:
             raise HTTPException(status_code=404, detail="Ticket not found")
-        raise HTTPException(status_code=502, detail="Support could not process your message.")
+        if status_code in (401, 403):
+            raise HTTPException(
+                status_code=502,
+                detail="Support authentication mismatch (check SUPPORTPILOT_KEY / INTERNAL_API_KEY).",
+            )
+        if status_code in (502, 503, 504):
+            raise HTTPException(
+                status_code=503,
+                detail="Support server is waking up or unavailable right now. Please try again in a few seconds.",
+            )
+        raise HTTPException(status_code=502, detail=f"Support could not process your message (status {status_code}).")
 
     async def relay():
         try:

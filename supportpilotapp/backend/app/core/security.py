@@ -6,7 +6,7 @@ from app.core.config import settings
 from app.db.pool import pool
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_HOURS = 24
+ACCESS_TOKEN_EXPIRE_HOURS = 2
 
 def require_internal_key(x_internal_key: str | None = Header(default=None)) -> None:
     if not settings.internal_api_key:

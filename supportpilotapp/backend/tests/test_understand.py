@@ -31,3 +31,7 @@ def test_handoff_words_detected_in_code():
     assert u.forced_handoff_reason("I'll call my bank") is not None
     assert u.forced_handoff_reason("I want a real person") is not None
     assert u.forced_handoff_reason("cancel my plan please") is None
+    assert u.forced_handoff_reason("my manager asked me to cancel") is None
+    assert u.forced_handoff_reason("my supervisor told me to check the invoice") is None
+    assert u.forced_handoff_reason("I want to speak to a manager") is not None
+    assert u.forced_handoff_reason("connect me to a human representative") is not None

@@ -43,7 +43,9 @@ HANDOFF_PHRASES = (
     "real person", "human agent", "speak to someone", "talk to someone",
     "speak with someone", "talk with someone", "connect me to an agent",
     "connect me to a person", "connect me to a human", "customer support agent",
-    "representative", "supervisor", "manager",
+    "speak to a manager", "talk to a manager", "speak with a manager", "talk with a manager",
+    "speak to a supervisor", "talk to a supervisor", "speak with a supervisor", "talk with a supervisor",
+    "speak to a representative", "talk to a representative", "human representative",
     "lawyer", "legal action", "sue you", "my bank", "chargeback", "dispute",
 )
 

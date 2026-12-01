@@ -46,6 +46,10 @@ def test_cancel_is_now_supported():
     r = route(u(intents=["cancel_subscription"]), 0)
     assert (r.kind, r.use_case) == ("handle", "cancellation")
 
+def test_priority_intent_with_general_question_still_handles():
+    r = route(u(intents=["duplicate_charge", "general_question"]), 0)
+    assert (r.kind, r.intent, r.use_case) == ("handle", "duplicate_charge", "duplicate_charge")
+
 
 # ---------- plan_refund ----------
 def test_no_charges():
