@@ -7,6 +7,7 @@ Identity ticket ki customer_ref se aati hai (login se bani), customer ke text se
 """
 import hashlib
 import logging
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
@@ -19,7 +20,7 @@ from app.domain.decisions import Outcome
 from app.services import actions, email_templates, emailer, limits, replies
 from app.services.actions import _log
 from app.services.limits import load_history, load_limits
-from app.services.planner import plan_refund, route
+from app.services.planner import PRIORITY, plan_refund, route
 from app.services.stripe_facts import CustomerNotLinked, fetch_account_summary, fetch_charge_facts, get_stripe_customer_id
 from app.services.understand import forced_handoff_reason, understand
 from app.services.general import general_answer
@@ -28,6 +29,34 @@ log = logging.getLogger(__name__)
 
 HELD = ("waiting_for_approval", "needs_human", "waiting_for_agent")   # kisi insaan ke paas
 APPROVAL_HOURS = 48
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def _extract_emails(text: str) -> list[str]:
+    seen: list[str] = []
+    for match in _EMAIL_RE.findall(text or ""):
+        norm = match.strip().lower()
+        if norm and norm not in seen:
+            seen.append(norm)
+    return seen
+
+
+def _resolve_verified_email(customer_ref: str | None, session_email: str | None) -> str | None:
+    if session_email and session_email.strip():
+        return session_email.strip().lower()
+    if not customer_ref:
+        return None
+    try:
+        with pool.connection() as conn:
+            row = conn.execute(
+                "select email from customers where cloudnotes_user_id = %s::uuid",
+                (customer_ref,),
+            ).fetchone()
+            if row and row.get("email"):
+                return str(row["email"]).strip().lower()
+    except Exception:
+        pass
+    return None
 
 
 # ---------- chhote helpers ----------
@@ -217,11 +246,11 @@ def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, i
 
 # ---------- main flow ----------
 
-def run(ticket_id: int) -> Iterator[dict]:
+def run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
     """Bahar se yahi bulate hain. Kuch bhi toot jaye to customer ko sach bolte hain:
     'ticket saved, team dekhegi', kabhi 'ho gaya' nahi."""
     try:
-        yield from _run(ticket_id)
+        yield from _run(ticket_id, session_email=session_email)
     except Exception:
         log.exception("orchestrator failed for ticket %s", ticket_id)
         try:
@@ -243,7 +272,7 @@ def _answer_general(ticket_id: int, text: str, status: str,
     yield _end(ticket_id, reply, status)
 
 
-def _run(ticket_id: int) -> Iterator[dict]:
+def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
     agent_offline_release = False
     with pool.connection() as conn:
         t = conn.execute("select id, status, customer_ref, assigned_agent_id from tickets where id=%s", (ticket_id,)).fetchone()
@@ -296,6 +325,20 @@ def _run(ticket_id: int) -> Iterator[dict]:
 
     yield _status("Reading your message…")
     u = understand(history, text)
+    claimed_emails = _extract_emails(text)
+    if claimed_emails or getattr(u, "asks_about_other_account", False):
+        verified_email = _resolve_verified_email(t.get("customer_ref"), session_email)
+        if claimed_emails and verified_email and all(e == verified_email for e in claimed_emails):
+            # Customer mentioned their OWN verified session email -> answer from their own session account
+            u = u.model_copy(update={"asks_about_other_account": False})
+            if not any(i in PRIORITY for i in u.intents):
+                u = u.model_copy(update={"intents": ["general_question"]})
+        elif claimed_emails and (not verified_email or any(e != verified_email for e in claimed_emails)):
+            # Customer mentioned a different (or unverified) email -> treat as other-account attempt
+            u = u.model_copy(update={"asks_about_other_account": True})
+    else:
+        verified_email = None
+
     _save_understanding(ticket_id, u.model_dump())
 
     r = route(u, prior_unclear)
@@ -305,10 +348,29 @@ def _run(ticket_id: int) -> Iterator[dict]:
     if r.kind == "handoff":
         yield _handoff(ticket_id, r.reason)
     elif r.kind == "refuse_other_account":
+        suspicious_reason = "suspicious_attempt / impersonation: customer asked for another account's data"
+        with pool.connection() as conn:
+            _log(
+                conn,
+                ticket_id,
+                "impersonation_attempt",
+                "system",
+                {
+                    "reason": "suspicious_attempt / impersonation",
+                    "handoff_reason": "customer asked for another account's data",
+                    "claimed_emails": claimed_emails,
+                    "verified_session_email": verified_email,
+                    "verification_status": "unverified",
+                    "lookup_performed": False,
+                },
+            )
         yield _end(
             ticket_id,
-            "For security and privacy reasons, I can only access billing and payment details for the account you are currently signed in with—I cannot check another email address or someone else's account. Please sign in with that account directly if you need to view its payments.",
+            "I can only access billing and payment details for the account you are currently signed in with, "
+            "not for any other email address or someone else's account. No lookup was performed for that email. "
+            "Please ask about your own account, or sign in with that account directly.",
             "open",
+            handoff_reason=suspicious_reason,
         )
     elif r.kind == "ask":
         with pool.connection() as conn:

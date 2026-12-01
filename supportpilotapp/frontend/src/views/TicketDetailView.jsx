@@ -126,10 +126,13 @@ export default function TicketDetailView({ ticketId, onBack }) {
     open: "Open",
   };
 
-  // Find facts event and rule decision event from timeline
+  // Find facts event, rule decision event, and any security/impersonation warning from timeline
   const factsEvent = events.find((e) => e.kind === "facts_checked");
   const ruleEvent = events.find((e) => e.kind === "rule_decision");
-  const understandingEvent = events.find((e) => e.kind === "understanding");
+  const impersonationEvent = events.find((e) => e.kind === "impersonation_attempt");
+  const isSuspiciousImpersonation =
+    Boolean(impersonationEvent) ||
+    Boolean(ticket.handoff_reason && /impersonation|suspicious_attempt/i.test(ticket.handoff_reason));
 
   return (
     <div className="p-6 space-y-5 max-w-7xl mx-auto text-slate-800">
@@ -210,6 +213,42 @@ export default function TicketDetailView({ ticketId, onBack }) {
           )}
         </div>
       </div>
+
+      {/* Security / Impersonation Warning or Handoff Reason Banner */}
+      {isSuspiciousImpersonation ? (
+        <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-950 shadow-sm space-y-1.5">
+          <div className="flex items-center gap-2 font-bold text-xs uppercase tracking-wider text-rose-800">
+            <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+            <span>Security Alert: Unverified Identity Claim / Impersonation Attempt</span>
+          </div>
+          <p className="text-xs text-rose-900">
+            <strong>Reason:</strong> {impersonationEvent?.data?.reason || "suspicious_attempt / impersonation"} •{" "}
+            <strong>Handoff reason:</strong>{" "}
+            {impersonationEvent?.data?.handoff_reason || ticket.handoff_reason || "customer asked for another account's data"}
+          </p>
+          <p className="text-xs text-rose-900 font-mono">
+            Claimed email(s):{" "}
+            <strong>
+              {impersonationEvent?.data?.claimed_emails?.length
+                ? impersonationEvent.data.claimed_emails.join(", ")
+                : "(unverified external account)"}
+            </strong>{" "}
+            (unverified) • Verified session:{" "}
+            <strong>{impersonationEvent?.data?.verified_session_email || ticket.customer_email || ticket.customer_ref || "unknown"}</strong>{" "}
+            • Lookup performed: <strong>{impersonationEvent?.data?.lookup_performed ? "Yes" : "No"}</strong>
+          </p>
+          <p className="text-[11px] text-rose-700 font-semibold">
+            Do NOT look up or disclose billing details for any unverified email claimed in chat.
+          </p>
+        </div>
+      ) : ticket.handoff_reason ? (
+        <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+          <span>
+            <strong>Handoff Reason:</strong> {ticket.handoff_reason}
+          </span>
+        </div>
+      ) : null}
 
       {/* Main Grid: 2 Columns */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -332,6 +371,9 @@ export default function TicketDetailView({ ticketId, onBack }) {
                 )}
                 {ticket.ai_understanding.mentions_legal_or_bank && (
                   <p className="text-rose-700">⚠️ mentions_legal_or_bank: true</p>
+                )}
+                {ticket.ai_understanding.asks_about_other_account && (
+                  <p className="text-rose-700 font-bold">🚨 asks_about_other_account: true (unverified)</p>
                 )}
                 {ticket.ai_understanding.forced_handoff && (
                   <p className="text-rose-700">
@@ -479,6 +521,12 @@ export default function TicketDetailView({ ticketId, onBack }) {
                           </span>
                         )}
                       </p>
+                      {ev.kind === "impersonation_attempt" && ev.data && (
+                        <p className="text-[11px] text-rose-700 font-mono mt-0.5">
+                          {ev.data.reason} • claimed={JSON.stringify(ev.data.claimed_emails || [])} • lookup_performed=
+                          {String(Boolean(ev.data.lookup_performed))}
+                        </p>
+                      )}
                       <p className="text-[10px] text-slate-500 font-mono">
                         {new Date(ev.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
                       </p>

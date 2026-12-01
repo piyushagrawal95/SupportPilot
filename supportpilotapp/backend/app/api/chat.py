@@ -19,6 +19,7 @@ WORD_DELAY = 0.03        # seconds, sirf dikhane ke liye. Tests isko 0 kar dete 
 
 class ChatIn(BaseModel):
     user_id: UUID          # CloudNotes backend ne login token se nikala hua
+    user_email: str | None = None
     message: str = Field(min_length=1, max_length=2000)
     ticket_id: int | None = None
 
@@ -70,7 +71,7 @@ def send_message(body: ChatIn):
 
     def stream():
         yield _sse({"type": "ticket", "ticket_id": ticket["id"], "status": ticket["status"]})
-        for event in orchestrator.run(ticket["id"]):
+        for event in orchestrator.run(ticket["id"], session_email=body.user_email):
             if event["type"] == "reply":
                 # Reply DB me pehle hi likha ja chuka hai (orchestrator._end). Ye sirf dikhane ka effect hai.
                 for w in _words(event["text"]):

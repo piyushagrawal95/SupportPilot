@@ -88,8 +88,13 @@ def _check_rate_limit(user_id: str) -> None:
 async def send_message(body: ChatIn, user=Depends(current_user)):
     _check_rate_limit(str(user["id"]))
 
-    # user_id sirf login token se aaya hai, body se kabhi nahi
-    payload = {"user_id": user["id"], "message": body.message, "ticket_id": body.ticket_id}
+    # user_id aur user_email sirf login token se aaye hain, body se kabhi nahi
+    payload = {
+        "user_id": user["id"],
+        "user_email": user.get("email"),
+        "message": body.message,
+        "ticket_id": body.ticket_id,
+    }
     target_url = f"{settings.supportpilot_url.rstrip('/')}/chat/message"
 
     client = httpx.AsyncClient(timeout=httpx.Timeout(60, connect=10))
