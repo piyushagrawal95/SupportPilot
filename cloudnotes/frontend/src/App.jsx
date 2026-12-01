@@ -4,6 +4,7 @@ import AuthModal from "./components/AuthModal";
 import ChatWidget from "./components/ChatWidget";
 import MarkdownView from "./components/MarkdownView";
 import { initCloudNotesScrollReveal } from "./utils/scrollReveal";
+import { useIdleLogout } from "./hooks/useIdleLogout";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -18,6 +19,7 @@ function readCheckoutNotice() {
 
 export default function App() {
   const [session, setSession] = useState(null);
+  useIdleLogout(!!session,()=>supabase.auth.signOut())
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(readCheckoutNotice);
@@ -92,6 +94,7 @@ export default function App() {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
+      if (event==="SIGNED_OUT") localStorage.removeItem("last_activity_at");
       if (event === "PASSWORD_RECOVERY") {
         setRecovery(true);
         setAuthOpen(true);

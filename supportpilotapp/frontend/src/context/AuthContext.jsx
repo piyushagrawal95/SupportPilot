@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { api, getToken, setToken } from "../api";
+import { useIdleLogout } from "../hooks/useIdleLogout";
 
 const AuthContext = createContext(null);
 
@@ -36,6 +37,7 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     const res = await api.login(email, password);
+    localStorage.setItem("last_activity_at",String(Date.now()))
     setToken(res.token);
     setUser(res.user);
     return res.user;
@@ -43,6 +45,7 @@ export function AuthProvider({ children }) {
 
   const registerAdmin = async (name, email, password) => {
     const res = await api.registerAdmin(name, email, password);
+    localStorage.setItem("last_activity_at",String(Date.now()))
     setToken(res.token);
     setUser(res.user);
     return res.user;
@@ -50,15 +53,19 @@ export function AuthProvider({ children }) {
 
   const registerStaff = async (name, email, password) => {
     const res = await api.registerStaff(name, email, password);
+    localStorage.setItem("last_activity_at", String(Date.now()));
     setToken(res.token);
     setUser(res.user);
     return res.user;
   };
 
   const logout = () => {
+    localStorage.removeItem("last_activity_at");
     setToken(null);
     setUser(null);
   };
+
+  useIdleLogout(!!user,logout);
 
   const updateAvailability = async (newAvailability) => {
     await api.setAvailability(newAvailability);
