@@ -1659,8 +1659,9 @@ export default function App() {
 
       {/* Account Details Modal (Bug 27 fix) */}
       {accountOpen && session && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white border border-line rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-6">
+        <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div className="my-auto bg-white border border-line rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-6">
             <div className="flex items-center justify-between border-b border-line pb-4">
               <div>
                 <h3 className="font-display text-2xl font-bold text-ink">Your Account</h3>
@@ -1714,13 +1715,15 @@ export default function App() {
               </button>
             </div>
           </div>
+          </div>
         </div>
       )}
 
       {/* Pro Feature & Free Limit Upgrade Prompt Modal (Bugs 14 & 15) */}
       {proPrompt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white border border-line rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-6">
+        <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div className="my-auto bg-white border border-line rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-6">
             <div className="flex items-center justify-between border-b border-line pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="h-8 w-8 rounded-xl bg-accent/10 text-accent flex items-center justify-center font-bold text-sm">
@@ -1784,13 +1787,15 @@ export default function App() {
               </button>
             </div>
           </div>
+          </div>
         </div>
       )}
 
       {/* AI Note Generator Modal */}
       {aiModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white border border-line rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-6">
+        <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div className="my-auto bg-white border border-line rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-6">
             <div className="flex items-center justify-between border-b border-line pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="h-9 w-9 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-bold text-base shadow-sm">
@@ -1881,6 +1886,7 @@ export default function App() {
                 )}
               </button>
             </div>
+          </div>
           </div>
         </div>
       )}

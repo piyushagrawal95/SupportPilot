@@ -256,15 +256,16 @@ def _run(ticket_id: int) -> Iterator[dict]:
         if t.get("assigned_agent_id") is not None:
             agent = conn.execute(
                 "select id, availability, last_seen_at from staff_users where id=%s "
-                "and availability = 'available' and last_seen_at is not null "
-                "and last_seen_at > now() - interval '90 seconds'",
+                "and last_seen_at is not null "
+                "and last_seen_at > now() - interval '10 minutes'",
                 (t["assigned_agent_id"],),
             ).fetchone()
             if agent:
-                # Active human agent is handling this ticket; AI stays silent
+                # Active human agent is handling this ticket; keep assignment and let AI stay silent
+                conn.execute("update tickets set updated_at = now() where id = %s", (ticket_id,))
                 yield {"type": "done", "ticket_status": t["status"]}
                 return
-            # Assigned agent went offline / away -> release ticket so customer isn't stranded
+            # Assigned agent has been offline for >10 minutes -> release ticket so customer isn't stranded
             conn.execute("update tickets set assigned_agent_id = null, updated_at = now() where id = %s", (ticket_id,))
             _log(conn, ticket_id, "agent_offline_release", "system", {"previous_agent_id": t["assigned_agent_id"]})
             agent_offline_release = True

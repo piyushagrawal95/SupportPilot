@@ -18,4 +18,12 @@ class Settings(BaseSettings):
     llm_model: str = "openai/gpt-oss-120b"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 
+def assert_stripe_test_key(key: str) -> None:
+    """Brief ka rule: Stripe sirf test mode me. Live/galat key pe app start hi nahi hogi."""
+    if not key.startswith(("sk_test_", "rk_test_")):
+        raise RuntimeError(
+            "STRIPE_SECRET_KEY must be a Stripe TEST key (sk_test_... or rk_test_...). "
+            "Live keys are refused."
+        )
 settings = Settings()
+assert_stripe_test_key(settings.stripe_secret_key)

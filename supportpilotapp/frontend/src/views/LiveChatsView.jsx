@@ -15,15 +15,92 @@ import {
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
 
-export default function LiveChatsView({ liveQueue = [], onAcceptHandoff, onSelectTicket }) {
+export default function LiveChatsView({
+  liveQueue = [],
+  myChats: parentMyChats,
+  unreadChatIds = [],
+  requestedChatId = null,
+  onClearRequestedChat,
+  onActiveChatChange,
+  onMarkChatRead,
+  onRefreshLive,
+  onAcceptHandoff,
+  onSelectTicket,
+}) {
   const { user } = useAuth();
   const [activeChatTicket, setActiveChatTicket] = useState(null);
+  const [localMyChats, setLocalMyChats] = useState([]);
+  const myChats = parentMyChats !== undefined ? parentMyChats : localMyChats;
   const [messages, setMessages] = useState([]);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
   const [acceptingId, setAcceptingId] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const messagesEndRef = useRef(null);
+
+  // Refresh / tab switch ke baad is agent ki khuli chats wapas lao
+  const loadMyChats = async () => {
+    if (parentMyChats !== undefined && onRefreshLive) {
+      await onRefreshLive();
+      return [];
+    }
+    try {
+      const chats = await api.getMyLiveChats();
+      setLocalMyChats(chats || []);
+      return chats || [];
+    } catch (err) {
+      console.error(err); // viewer/approver ko 403 aayega, ignore
+      return [];
+    }
+  };
+
+  useEffect(() => {
+    if (parentMyChats !== undefined) return;
+    let isMounted = true;
+    (async () => {
+      const chats = await loadMyChats();
+      if (isMounted && chats.length > 0) {
+        setActiveChatTicket((current) => current || chats[0]);
+      }
+    })();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Sync activeChatTicket when parent myChats updates or requestedChatId is selected
+  useEffect(() => {
+    if (requestedChatId && myChats.length > 0) {
+      const target = myChats.find((c) => c.id === requestedChatId);
+      if (target) {
+        setActiveChatTicket((current) => {
+          if (current?.id !== target.id) setMessages([]);
+          return target;
+        });
+        onMarkChatRead?.(target.id);
+        onClearRequestedChat?.();
+        return;
+      }
+    }
+    if (!activeChatTicket && myChats.length > 0) {
+      setActiveChatTicket(myChats[0]);
+    } else if (activeChatTicket) {
+      const refreshed = myChats.find((c) => c.id === activeChatTicket.id);
+      if (refreshed && refreshed.updated_at !== activeChatTicket.updated_at) {
+        setActiveChatTicket(refreshed);
+      }
+    }
+  }, [myChats, requestedChatId]);
+
+  useEffect(() => {
+    onActiveChatChange?.(activeChatTicket?.id ?? null);
+    if (activeChatTicket?.id) {
+      onMarkChatRead?.(activeChatTicket.id);
+    }
+    return () => {
+      onActiveChatChange?.(null);
+    };
+  }, [activeChatTicket?.id]);
 
   // Poll messages for active chat
   useEffect(() => {
@@ -59,6 +136,7 @@ export default function LiveChatsView({ liveQueue = [], onAcceptHandoff, onSelec
     try {
       await api.acceptLiveChat(ticket.id);
       setActiveChatTicket(ticket);
+      loadMyChats();
     } catch (err) {
       setErrorMsg(err.message || "Failed to accept chat.");
     } finally {
@@ -88,6 +166,10 @@ export default function LiveChatsView({ liveQueue = [], onAcceptHandoff, onSelec
       await api.updateTicketStatus(activeChatTicket.id, "closed");
       setActiveChatTicket(null);
       setMessages([]);
+      const rest = await loadMyChats();
+      if (parentMyChats === undefined) {
+        setActiveChatTicket(rest[0] || null);
+      }
     } catch (err) {
       alert(err.message);
     }
@@ -99,6 +181,10 @@ export default function LiveChatsView({ liveQueue = [], onAcceptHandoff, onSelec
       await api.releaseLiveChat(activeChatTicket.id);
       setActiveChatTicket(null);
       setMessages([]);
+      const rest = await loadMyChats();
+      if (parentMyChats === undefined) {
+        setActiveChatTicket(rest[0] || null);
+      }
     } catch (err) {
       alert(err.message);
     }
@@ -213,6 +299,31 @@ export default function LiveChatsView({ liveQueue = [], onAcceptHandoff, onSelec
         <div className="lg:col-span-7 bg-white border border-[#d4e3f3] rounded-2xl flex flex-col shadow-sm overflow-hidden">
           {activeChatTicket ? (
             <>
+                          {myChats.length > 1 && (
+                <div className="flex gap-1.5 px-3.5 pt-2.5 overflow-x-auto border-b border-[#d4e3f3] bg-[#f8fafd]">
+                  {myChats.map((c) => {
+                    const hasUnread = unreadChatIds.includes(c.id) && c.id !== activeChatTicket.id;
+                    return (
+                      <button
+                        key={c.id}
+                        onClick={() => {
+                          setMessages([]);
+                          setActiveChatTicket(c);
+                          onMarkChatRead?.(c.id);
+                        }}
+                        className={`px-2.5 py-1 rounded-t-lg text-[11px] font-mono whitespace-nowrap border border-b-0 flex items-center gap-1.5 ${
+                          c.id === activeChatTicket.id
+                            ? "bg-white text-blue-700 border-[#d4e3f3] font-bold"
+                            : "bg-slate-100 text-slate-600 border-transparent hover:bg-slate-200"
+                        }`}
+                      >
+                        {hasUnread && <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />}
+                        <span>#{c.id} {c.customer_email || "Customer"}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {/* Active Chat Header */}
               <div className="p-3.5 border-b border-[#d4e3f3] bg-[#f1f6fc] flex items-center justify-between">
                 <div>

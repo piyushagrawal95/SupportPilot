@@ -30,17 +30,22 @@ def get_live_queue(_: dict = Depends(get_current_staff)):
         return [dict(r) for r in rows]
 
 @router.get("/mine")
-def get_my_active_chats(current_user:dict=Depends(require_roles(["agent","admin"]))):
+def get_my_active_chats(current_user: dict = Depends(require_roles(["agent", "admin"]))):
     with pool.connection() as conn:
-        rows=conn.execute(
+        rows = conn.execute(
             """
-            select t.id, t.status, t.handoff_reason, t.use_case, t.created_at, t.updated_at,c.email as customer email,
-            (Select content from messages where ticket_id=t.id and sender='customer' order by id desc limit 1) as customer_query
+            select t.id, t.status, t.handoff_reason, t.use_case, t.created_at, t.updated_at,
+                   c.email as customer_email,
+                   (select content from messages where ticket_id = t.id and sender = 'customer' order by id desc limit 1) as customer_query,
+                   (select id from messages where ticket_id = t.id and sender = 'customer' order by id desc limit 1) as last_customer_msg_id
             from tickets t
-            left join customers c on t.customer_id=c.id
-            where t..assigned_agent_id=%s
-            and t.source='chat' and t.status not in ('resolved_by_ai','closed')
-            order by t.updated_at desc, t.id desc""",(current_user["id"],),
+            left join customers c on t.customer_id = c.id
+            where t.assigned_agent_id = %s
+              and t.source = 'chat'
+              and t.status not in ('resolved_by_ai', 'closed')
+            order by t.updated_at desc, t.id desc
+            """,
+            (current_user["id"],),
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -75,6 +80,11 @@ def accept_live_chat(ticket_id: int, current_user: dict = Depends(require_roles(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"This chat was already accepted by {other_name}.",
             )
+
+        conn.execute(
+            "update staff_users set last_seen_at = now() where id = %s",
+            (agent_id,),
+        )
 
         # Notify customer in chat: "Connecting you to Ravi from our team"
         system_text = f"Connecting you to {agent_name} from our team."
@@ -201,6 +211,10 @@ def send_live_agent_message(
         conn.execute(
             "update tickets set updated_at = now() where id = %s",
             (ticket_id,),
+        )
+        conn.execute(
+            "update staff_users set last_seen_at = now() where id = %s",
+            (agent_id,),
         )
 
         return {"ok": True, "message_id": msg_id}

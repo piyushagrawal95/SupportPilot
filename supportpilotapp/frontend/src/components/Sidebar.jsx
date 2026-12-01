@@ -21,6 +21,7 @@ export default function Sidebar({
   openTicketsCount = 0,
   unreadTicketsCount = 0,
   liveQueueCount = 0,
+  unreadLiveMessagesCount = 0,
   pendingApprovalsCount = 0,
 }) {
   const { user } = useAuth();
@@ -38,8 +39,8 @@ export default function Sidebar({
       id: "live",
       label: "Live Chats",
       icon: Headphones,
-      badge: liveQueueCount > 0 ? liveQueueCount : null,
-      badgeColor: "bg-amber-500 animate-pulse text-black",
+      badge: liveQueueCount > 0 ? liveQueueCount : (unreadLiveMessagesCount > 0 ? unreadLiveMessagesCount : null),
+      badgeColor: liveQueueCount > 0 ? "bg-amber-500 animate-pulse text-black" : "bg-emerald-600 animate-pulse text-white",
     },
     {
       id: "approvals",

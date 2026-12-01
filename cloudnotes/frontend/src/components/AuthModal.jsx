@@ -119,8 +119,9 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-md bg-white border border-line rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="flex min-h-full items-center justify-center p-4">
+        <div className="relative my-auto w-full max-w-md bg-white border border-line rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
         {/* Close Button */}
         <button
           onClick={onClose}
@@ -334,6 +335,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
             </button>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

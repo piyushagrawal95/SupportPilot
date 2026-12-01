@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Ticket, ArrowRight, Bell } from "lucide-react";
+import { Ticket, ArrowRight, Bell, MessageSquare } from "lucide-react";
 import { useAuth } from "./context/AuthContext";
 import Sidebar from "./components/Sidebar";
 import Header from "./components/Header";
@@ -61,6 +61,26 @@ function playTicketChime() {
   }
 }
 
+// Web Audio API chime for incoming message in an ongoing live chat
+function playMessageChime() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(659.25, ctx.currentTime); // E5
+    osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.09); // G5
+    gain.gain.setValueAtTime(0.22, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.28);
+  } catch (e) {
+    // AudioContext blocked or unsupported
+  }
+}
+
 function triggerBrowserNotification(title, body) {
   try {
     if ("Notification" in window) {
@@ -82,13 +102,30 @@ export default function App() {
   const [selectedTicketId, setSelectedTicketId] = useState(null);
   const [overview, setOverview] = useState(null);
   const [liveQueue, setLiveQueue] = useState([]);
+  const [myChats, setMyChats] = useState([]);
   const [pendingApprovals, setPendingApprovals] = useState([]);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [newTicketToast, setNewTicketToast] = useState(null);
+  const [newMessageToast, setNewMessageToast] = useState(null);
   const [unreadTicketsCount, setUnreadTicketsCount] = useState(0);
-  const prevQueueLenRef = useRef(0);
+  const [unreadLiveChatIds, setUnreadLiveChatIds] = useState([]);
+  const [requestedLiveChatId, setRequestedLiveChatId] = useState(null);
+  const notifiedHandoffIdsRef = useRef(new Set());
   const prevMaxTicketIdRef = useRef(0);
+  const prevMyChatMsgIdRef = useRef({});
+  const initializedMyChatsRef = useRef(false);
+  const activeTabRef = useRef(activeTab);
+  const activeLiveChatIdRef = useRef(null);
+  const soundEnabledRef = useRef(soundEnabled);
   const mainScrollRef = useRef(null);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
   useEffect(() => {
     if (!user || !mainScrollRef.current) return;
@@ -102,13 +139,27 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [newTicketToast]);
 
+  // Auto-dismiss new live-chat message toast after 8 seconds
+  useEffect(() => {
+    if (!newMessageToast) return;
+    const timer = setTimeout(() => setNewMessageToast(null), 8000);
+    return () => clearTimeout(timer);
+  }, [newMessageToast]);
+
+  const markLiveChatRead = (ticketId) => {
+    if (!ticketId) return;
+    setUnreadLiveChatIds((prev) => prev.filter((id) => id !== ticketId));
+  };
+
   const fetchGlobalTelemetry = async () => {
     if (!user) return;
     try {
-      const [ov, lq, ap] = await Promise.all([
+      const canHandleLive = user.role === "agent" || user.role === "admin";
+      const [ov, lq, ap, mc] = await Promise.all([
         api.getOverview().catch(() => null),
         api.getLiveQueue().catch(() => []),
         api.getApprovals("pending").catch(() => []),
+        canHandleLive ? api.getMyLiveChats().catch(() => null) : Promise.resolve(null),
       ]);
 
       if (ov) {
@@ -127,7 +178,7 @@ export default function App() {
           if (freshTickets.length > 0) {
             const latest = freshTickets[0];
             setUnreadTicketsCount((prev) => prev + freshTickets.length);
-            if (soundEnabled) {
+            if (soundEnabledRef.current) {
               playTicketChime();
             }
             triggerBrowserNotification(
@@ -145,20 +196,68 @@ export default function App() {
       }
 
       if (lq) {
-        // Trigger sound alert & desktop notification if a new live chat arrived and sound is enabled
-        if (lq.length > prevQueueLenRef.current) {
-          if (soundEnabled) {
+        // Trigger sound alert & desktop notification only for genuinely new handoff tickets in the queue
+        const freshHandoffs = lq.filter((t) => !notifiedHandoffIdsRef.current.has(t.id));
+        notifiedHandoffIdsRef.current = new Set(lq.map((t) => t.id));
+        if (freshHandoffs.length > 0) {
+          if (soundEnabledRef.current) {
             playHandoffChime();
           }
-          const latestHandoff = lq[0];
+          const latestHandoff = freshHandoffs[0];
           triggerBrowserNotification(
             `💬 Live Chat Handoff Waiting!`,
             `Customer ${latestHandoff?.customer_email || "user"} needs a human support agent.`
           );
         }
-        prevQueueLenRef.current = lq.length;
         setLiveQueue(lq);
       }
+
+      if (Array.isArray(mc)) {
+        setMyChats(mc);
+        const activeIds = new Set(mc.map((c) => c.id));
+        setUnreadLiveChatIds((prev) => prev.filter((id) => activeIds.has(id)));
+
+        if (!initializedMyChatsRef.current) {
+          const seed = {};
+          for (const c of mc) {
+            seed[c.id] = c.last_customer_msg_id || 0;
+          }
+          prevMyChatMsgIdRef.current = seed;
+          initializedMyChatsRef.current = true;
+        } else {
+          const nextMap = {};
+          for (const c of mc) {
+            const latestMsgId = c.last_customer_msg_id || 0;
+            const prevMsgId = prevMyChatMsgIdRef.current[c.id];
+            nextMap[c.id] = latestMsgId;
+
+            if (prevMsgId !== undefined && latestMsgId > prevMsgId) {
+              const isViewingThisChat =
+                activeTabRef.current === "live" &&
+                activeLiveChatIdRef.current === c.id &&
+                (typeof document === "undefined" || !document.hidden);
+
+              if (!isViewingThisChat) {
+                setUnreadLiveChatIds((prev) => (prev.includes(c.id) ? prev : [...prev, c.id]));
+                if (soundEnabledRef.current) {
+                  playMessageChime();
+                }
+                triggerBrowserNotification(
+                  `💬 New message from ${c.customer_email || `Customer #${c.id}`}`,
+                  c.customer_query || "Customer sent a new message in your active live chat."
+                );
+                setNewMessageToast({
+                  id: c.id,
+                  customer_email: c.customer_email,
+                  message: c.customer_query,
+                });
+              }
+            }
+          }
+          prevMyChatMsgIdRef.current = nextMap;
+        }
+      }
+
       if (ap) setPendingApprovals(ap);
     } catch (err) {
       console.error(err);
@@ -166,15 +265,34 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      initializedMyChatsRef.current = false;
+      prevMyChatMsgIdRef.current = {};
+      notifiedHandoffIdsRef.current = new Set();
+      setMyChats([]);
+      setUnreadLiveChatIds([]);
+      return;
+    }
     fetchGlobalTelemetry();
     api.heartbeat();
     const interval = setInterval(() => {
       fetchGlobalTelemetry();
       api.heartbeat();
     }, 5000);
-    return () => clearInterval(interval);
-  }, [user, soundEnabled]);
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        api.heartbeat();
+        fetchGlobalTelemetry();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", handleVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", handleVisibility);
+    };
+  }, [user]);
 
   const pathname = window.location.pathname;
   const searchParams = new URLSearchParams(window.location.search);
@@ -248,6 +366,7 @@ export default function App() {
         openTicketsCount={overview?.open_tickets || 0}
         unreadTicketsCount={unreadTicketsCount}
         liveQueueCount={liveQueue.length}
+        unreadLiveMessagesCount={unreadLiveChatIds.length}
         pendingApprovalsCount={pendingApprovals.length}
       />
 
@@ -290,6 +409,16 @@ export default function App() {
           {activeTab === "live" && (
             <LiveChatsView
               liveQueue={liveQueue}
+              myChats={myChats}
+              unreadChatIds={unreadLiveChatIds}
+              requestedChatId={requestedLiveChatId}
+              onClearRequestedChat={() => setRequestedLiveChatId(null)}
+              onActiveChatChange={(id) => {
+                activeLiveChatIdRef.current = id;
+                if (id) markLiveChatRead(id);
+              }}
+              onMarkChatRead={markLiveChatRead}
+              onRefreshLive={fetchGlobalTelemetry}
               onSelectTicket={handleSelectTicket}
             />
           )}
@@ -361,6 +490,66 @@ export default function App() {
               className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
             >
               <span>View Ticket</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Real-time Live Chat Message Notification Toast */}
+      {newMessageToast && (
+        <div
+          className={`fixed right-6 z-[9999] max-w-sm w-full bg-white border-2 border-emerald-400 rounded-2xl p-4 shadow-2xl animate-in slide-in-from-bottom-5 duration-200 ${
+            newTicketToast ? "bottom-44" : "bottom-6"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 mt-0.5 border border-emerald-100 shrink-0">
+                <MessageSquare className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-xs text-slate-900">
+                    New Message • Live Chat #{newMessageToast.id}
+                  </span>
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                </div>
+                <p className="text-[11px] text-slate-500 font-mono mt-0.5 truncate">
+                  {newMessageToast.customer_email || "Customer"}
+                </p>
+                {newMessageToast.message && (
+                  <p className="text-xs text-slate-700 mt-1.5 line-clamp-2 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                    "{newMessageToast.message}"
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              onClick={() => setNewMessageToast(null)}
+              className="text-slate-400 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100 shrink-0"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-[#d4e3f3] flex items-center justify-end gap-2">
+            <button
+              onClick={() => setNewMessageToast(null)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800"
+            >
+              Dismiss
+            </button>
+            <button
+              onClick={() => {
+                setSelectedTicketId(null);
+                setRequestedLiveChatId(newMessageToast.id);
+                markLiveChatRead(newMessageToast.id);
+                setActiveTab("live");
+                setNewMessageToast(null);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
+            >
+              <span>Open Chat</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>

@@ -603,3 +603,66 @@ def test_cors_preflight_allows_vercel_origin():
     )
     assert res.status_code == 200
     assert res.headers.get("access-control-allow-origin") == "https://support-pilot-theta.vercel.app"
+
+
+def test_get_my_active_chats_sql_and_response(mocker):
+    token = create_access_token({"id": 3, "email": "yash@cloudnotes.com", "role": "agent"})
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = {
+        "id": 3,
+        "auth_user_id": "u",
+        "email": "yash@cloudnotes.com",
+        "name": "Yash",
+        "role": "agent",
+        "availability": "available",
+    }
+    mock_conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": 42,
+            "status": "open",
+            "handoff_reason": "Asked for agent",
+            "use_case": None,
+            "created_at": "2026-12-01T00:00:00Z",
+            "updated_at": "2026-12-01T00:01:00Z",
+            "customer_email": "user@example.com",
+            "customer_query": "second message",
+            "last_customer_msg_id": 105,
+        }
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.core.security.pool", mock_pool)
+    mocker.patch("app.api.live.pool", mock_pool)
+
+    res = client.get("/api/live/mine", headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data) == 1
+    assert data[0]["customer_email"] == "user@example.com"
+    assert data[0]["last_customer_msg_id"] == 105
+    sql = mock_conn.execute.call_args_list[-1][0][0].lower()
+    assert "t..assigned_agent_id" not in sql
+    assert "t.assigned_agent_id" in sql
+    assert "as customer_email" in sql
+
+
+def test_ongoing_live_chat_keeps_assigned_agent_without_rehandoff(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {"id": 9, "status": "open", "customer_ref": "u1", "assigned_agent_id": 3},
+        {"n": 0},
+        {"id": 3, "availability": "away", "last_seen_at": datetime.now(timezone.utc)},
+    ]
+    mock_conn.execute.return_value.fetchall.return_value = [
+        {"sender": "customer", "content": "first message"},
+        {"sender": "agent", "content": "hi"},
+        {"sender": "customer", "content": "second message"},
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.services.orchestrator.pool", mock_pool)
+    handoff_mock = mocker.patch("app.services.orchestrator._handoff")
+
+    events = list(orchestrator._run(9))
+    handoff_mock.assert_not_called()
+    assert events == [{"type": "done", "ticket_status": "open"}]
