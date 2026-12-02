@@ -19,6 +19,7 @@ import {
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
 import PasswordChecklist from "../components/PasswordChecklist";
+import PasswordInput from "../components/PasswordInput";
 import { checkPasswordRules, PASSWORD_POLICY_MESSAGE } from "../utils/passwordRules";
 
 export default function SettingsView() {
@@ -497,8 +498,7 @@ export default function SettingsView() {
 
                 <div>
                   <label className="block text-slate-700 font-medium mb-1">Password</label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     required
                     minLength={8}
                     value={newPassword}

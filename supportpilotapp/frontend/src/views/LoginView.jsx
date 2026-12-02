@@ -4,6 +4,7 @@ import { Lock, Mail, ArrowRight, Shield, User, KeyRound } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../api";
 import PasswordChecklist from "../components/PasswordChecklist";
+import PasswordInput from "../components/PasswordInput";
 import { checkPasswordRules } from "../utils/passwordRules";
 
 export default function LoginView() {
@@ -177,8 +178,7 @@ export default function LoginView() {
               </div>
               <div className="relative">
                 <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -196,8 +196,7 @@ export default function LoginView() {
                 </label>
                 <div className="relative">
                   <KeyRound className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                  <input
-                    type="password"
+                  <PasswordInput
                     required
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}

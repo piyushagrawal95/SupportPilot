@@ -9,6 +9,7 @@ const TURNSTILE_SITE_KEY =
 
 export default function AuthModal({ isOpen, onClose, initialMode = "login", recovery, onRecovered }) {
   const [mode, setMode] = useState(initialMode); // "login" | "signup" | "forgot"
+  const [fullName, setFullName]=useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -63,6 +64,10 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
       });
       return;
     }
+    if(mode==="signup" && !recovery && fullName.trim().length<2){
+      setMsg({ok:false, text:"Please enter your full name"});
+      return;
+    }
     if (TURNSTILE_SITE_KEY && !recovery && !captchaToken) {
       setMsg({
         ok: false,
@@ -85,7 +90,10 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
       ({ error } = await supabase.auth.signUp({
         email,
         password,
-        options: captchaToken ? { captchaToken } : undefined,
+        options: {
+          data:{full_name:fullName.trim()},
+          ...(captchaToken?{captchaToken}:{})
+        },
       }));
       if (!error) {
         setMsg({ ok: true, text: "If you are new, a new confirmation link has been sent to your email.If you already have an account, please sign in." });
@@ -230,6 +238,14 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
           {!recovery && (
             <div>
               <label className="block text-xs font-semibold text-ink mb-1.5">Email address</label>
+              {mode==="signup" && !recovery && (
+                <div>
+                  <label className="block text-xs font-semibold text-ink mb-1.5">Full Name</label>
+                  <input type="text" required minLength={2} maxLength={80} value={fullName} onChange={(e)=>setFullName(e.target.value)}
+                  autoComplete="name" placeholder="Your full name" className="w-full rounded-xl border border-line bg-paper/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"/>
+
+                </div>
+              )}
               <input
                 type="email"
                 required
@@ -270,15 +286,26 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete={mode === "signup" || recovery ? "new-password" : "current-password"}
                   placeholder="••••••••"
-                  className="w-full rounded-xl border border-line bg-paper/50 pl-3.5 pr-14 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"
+                  className="w-full rounded-xl border border-line bg-paper/50 pl-3.5 pr-11 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"
                 />
                 <button
-                  type="button"
-                  onClick={() => setShowPassword((s) => !s)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-muted hover:text-ink"
-                >
-                  {showPassword ? "Hide" : "Show"}
-                </button>
+  type="button"
+  onClick={() => setShowPassword((s) => !s)}
+  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-ink transition"
+  aria-label={showPassword ? "Hide password" : "Show password"}
+  title={showPassword ? "Hide password" : "Show password"}
+>
+  {showPassword ? (
+    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+    </svg>
+  ) : (
+    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" />
+    </svg>
+  )}
+</button>
               </div>
               {enforceStrongPassword && <PasswordChecklist password={password} />}
             </div>

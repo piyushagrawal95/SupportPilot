@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { KeyRound, CheckCircle2, AlertCircle, ArrowRight, Loader2 } from "lucide-react";
 import { api } from "../api";
 import PasswordChecklist from "../components/PasswordChecklist";
+import PasswordInput from "../components/PasswordInput";
 import { checkPasswordRules, PASSWORD_POLICY_MESSAGE } from "../utils/passwordRules";
 
 export default function ResetPasswordView({ token }) {
@@ -77,8 +78,8 @@ export default function ResetPasswordView({ token }) {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">New Password</label>
-            <input
-              type="password"
+            <PasswordInput
+              dark
               required
               minLength={8}
               value={password}
@@ -91,8 +92,8 @@ export default function ResetPasswordView({ token }) {
 
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">Confirm New Password</label>
-            <input
-              type="password"
+            <PasswordInput
+              dark
               required
               minLength={8}
               value={confirmPassword}
