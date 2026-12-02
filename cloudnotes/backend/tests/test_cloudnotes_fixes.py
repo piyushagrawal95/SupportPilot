@@ -50,6 +50,30 @@ def test_billing_status_includes_past_due_subscription(mocker):
     assert data["billing_status"] == "past_due"
 
 
+def test_billing_status_keeps_pro_when_cancel_at_period_end_and_reads_item_period_end(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = {"stripe_customer_id": "cus_123"}
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch.object(billing, "pool", mock_pool)
+
+    sub = MagicMock()
+    sub.status = "active"
+    sub.cancel_at_period_end = True
+    sub.cancel_at = None
+    sub.current_period_end = None
+    sub.items = {"data": [{"current_period_end": 1798872756}]}
+    mocker.patch("stripe.Subscription.list", return_value=MagicMock(data=[sub]))
+
+    res = client.get("/status")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["subscribed"] is True
+    assert data["plan"] == "CloudNotes Pro"
+    assert data["cancel_at_period_end"] is True
+    assert data["current_period_end"] == 1798872756
+
+
 def test_chat_rate_limiter_prunes_stale_entries(mocker):
     mock_pool = MagicMock()
     mock_pool.connection.side_effect = RuntimeError("No DB")

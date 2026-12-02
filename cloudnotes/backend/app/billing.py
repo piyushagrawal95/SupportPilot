@@ -58,6 +58,22 @@ def create_checkout(user=Depends(current_user)):
     return {"url": session.url}
 
 
+def _extract_period_end(sub) -> int | None:
+    """Reads period end timestamp from top-level fields or items.data[0] (Stripe flexible billing)."""
+    for attr in ("cancel_at", "current_period_end"):
+        val = sub.get(attr) if isinstance(sub, dict) else getattr(sub, attr, None)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return int(val)
+    items = sub.get("items") if isinstance(sub, dict) else getattr(sub, "items", None)
+    data = items.get("data") if isinstance(items, dict) else getattr(items, "data", None)
+    if isinstance(data, list) and data:
+        first = data[0]
+        val = first.get("current_period_end") if isinstance(first, dict) else getattr(first, "current_period_end", None)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return int(val)
+    return None
+
+
 @router.get("/status")
 def get_billing_status(user=Depends(current_user)):
     """Returns real subscription status from Stripe including active, past_due, and trialing.
@@ -101,8 +117,8 @@ def get_billing_status(user=Depends(current_user)):
             "price": "$20 / month",
             "billing_status": sub.status,
             "past_due": is_past_due,
-            "cancel_at_period_end": getattr(sub, "cancel_at_period_end", False),
-            "current_period_end": getattr(sub, "current_period_end", None),
+            "cancel_at_period_end": bool(getattr(sub, "cancel_at_period_end", False)),
+            "current_period_end": _extract_period_end(sub),
         }
 
     return {

@@ -30,7 +30,7 @@ async function readStream(res, onEvent) {
   }
 }
 
-export default function ChatWidget({ session }) {
+export default function ChatWidget({ session, onBillingChange }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -41,6 +41,11 @@ export default function ChatWidget({ session }) {
   const endRef = useRef(null);
   const sendingRef = useRef(false);
   const restoredForUserRef = useRef(null);
+  const onBillingChangeRef = useRef(onBillingChange);
+
+  useEffect(() => {
+    onBillingChangeRef.current = onBillingChange;
+  }, [onBillingChange]);
 
   const storageKey = session?.user?.id ? `cloudnotes_active_ticket_${session.user.id}` : null;
 
@@ -231,6 +236,9 @@ export default function ChatWidget({ session }) {
 
             return toAppend.length > 0 ? [...updated, ...toAppend] : updated;
           });
+          if (data.status === "resolved_by_ai") {
+            onBillingChangeRef.current?.();
+          }
         }
       } catch {
         // Silently ignore poll errors
@@ -306,6 +314,9 @@ export default function ChatWidget({ session }) {
             );
             if (ev.message_id) {
               setLastMsgId((prev) => Math.max(prev, ev.message_id));
+            }
+            if (ev.ticket_status === "resolved_by_ai") {
+              onBillingChangeRef.current?.();
             }
           }
         });

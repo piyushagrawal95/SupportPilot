@@ -109,39 +109,59 @@ export default function App() {
   }, []);
 
   // Fetch real subscription status from backend
-  useEffect(() => {
-    if (session) {
-      fetch(`${API}/status`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      })
-        .then(async (res) => {
-          if (res.ok) return res.json();
-          throw new Error("Status unavailable");
-        })
-        .then((data) => {
-          if (data) setSubscription(data);
-        })
-        .catch(() => {
-          setSubscription((prev) =>
-            prev.subscribed
-              ? prev
-              : {
-                  subscribed: false,
-                  plan: "Status Unavailable",
-                  price: "Retry shortly",
-                  cancel_at_period_end: false,
-                }
-          );
-        });
-    } else {
+  const refreshSubscription = (activeSession = session) => {
+    if (!activeSession) {
       setSubscription({
         subscribed: false,
         plan: "Free Tier",
         price: "$0 / month",
         cancel_at_period_end: false,
       });
+      return;
     }
+    fetch(`${API}/status`, {
+      headers: { Authorization: `Bearer ${activeSession.access_token}` },
+    })
+      .then(async (res) => {
+        if (res.ok) return res.json();
+        throw new Error("Status unavailable");
+      })
+      .then((data) => {
+        if (data) setSubscription(data);
+      })
+      .catch(() => {
+        setSubscription((prev) =>
+          prev.subscribed
+            ? prev
+            : {
+                subscribed: false,
+                plan: "Status Unavailable",
+                price: "Retry shortly",
+                cancel_at_period_end: false,
+              }
+        );
+      });
+  };
+
+  useEffect(() => {
+    refreshSubscription(session);
   }, [session]);
+
+  const cancelEndDate =
+    subscription.cancel_at_period_end && subscription.current_period_end
+      ? new Date(subscription.current_period_end * 1000).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+          timeZone: "UTC",
+        })
+      : null;
+
+  const planBadgeText = subscription.cancel_at_period_end
+    ? cancelEndDate
+      ? `Pro · Cancels ${cancelEndDate}`
+      : "Pro · Cancelling"
+    : subscription.plan;
 
   // Fetch user notes (Bug 9, 11)
   useEffect(() => {
@@ -815,7 +835,7 @@ export default function App() {
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
                   <span className="max-w-[120px] truncate">{session.user.email}</span>
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent font-bold">
-                    {subscription.plan}
+                    {planBadgeText}
                   </span>
                 </button>
                 <button
@@ -923,7 +943,7 @@ export default function App() {
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-ink">Signed in as</span>
                     <span className="text-[11px] px-2 py-0.5 rounded-full bg-accent/10 text-accent font-bold">
-                      {subscription.plan}
+                      {planBadgeText}
                     </span>
                   </div>
                   <p className="font-mono text-xs text-muted truncate">{session.user.email}</p>
@@ -1685,7 +1705,11 @@ export default function App() {
               </div>
               <div className="flex justify-between py-2 border-b border-line/50">
                 <dt className="text-muted font-medium">Current Subscription</dt>
-                <dd className="font-bold text-accent font-sans">{subscription.plan}</dd>
+                <dd className="font-bold text-accent font-sans">
+                  {subscription.cancel_at_period_end
+                    ? `${subscription.plan} (Cancels on ${cancelEndDate || "period end"})`
+                    : subscription.plan}
+                </dd>
               </div>
               <div className="flex justify-between py-2">
                 <dt className="text-muted font-medium">Billed Rate</dt>
@@ -1705,6 +1729,10 @@ export default function App() {
                 >
                   {busy ? "Opening Checkout…" : "Upgrade to Pro ($20 / month)"}
                 </button>
+              ) : subscription.cancel_at_period_end ? (
+                <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 text-center">
+                  Your Pro plan stays active until {cancelEndDate || "the end of your current billing period"}, with no further charges.
+                </div>
               ) : (
                 <div className="p-3 bg-paper rounded-xl border border-line text-xs text-muted text-center">
                   Your Pro plan is active. To change or cancel your subscription, click the chat in the bottom right corner.
@@ -1895,7 +1923,7 @@ export default function App() {
       )}
 
       {/* Floating Support Chat Widget in Corner */}
-      <ChatWidget session={session} />
+      <ChatWidget session={session} onBillingChange={() => refreshSubscription(session)} />
     </div>
   );
 }
