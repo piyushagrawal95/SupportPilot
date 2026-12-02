@@ -431,12 +431,7 @@ export default function TicketDetailView({ ticketId, onBack }) {
                     {factsEvent.data?.customer_exists ? "Yes" : "No"}
                   </strong>
                 </p>
-                <p>
-                  <span className="text-slate-500">Subscription Status:</span>{" "}
-                  <strong className="text-blue-700">
-                    {factsEvent.data?.subscription_status || "None"}
-                  </strong>
-                </p>
+                
                 <p>
                   <span className="text-slate-500">Charges Found:</span>{" "}
                   <strong>{factsEvent.data?.recent_charges?.length || 0}</strong>

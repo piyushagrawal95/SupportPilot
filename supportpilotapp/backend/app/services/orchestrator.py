@@ -442,11 +442,16 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
             history = load_history(conn, scid)
             conn.execute("update tickets set stripe_customer_id=%s where id=%s and stripe_customer_id is null",
                          (scid, ticket_id))
-            _log(conn, ticket_id, "facts_checked", "system", {"charges": [
-                {"charge_id": c.charge_id, "amount_cents": c.amount_cents,
-                 "refunded_cents": c.refunded_cents, "created_at": c.created_at.isoformat()}
-                for c in charges[:10]]})
-
+            _log(conn,ticket_id,"facts_checked","system",{
+                "customer_exists":True,
+                "stripe_customer_id":scid,
+                "recent_charges":[
+                    {"charge_id":c.charge_id,"amount":c.amount_cents,
+                     "refunded_cents":c.refunded_cents,"status":"succeeded",
+                     "created_at":c.created_at.isoformat()}
+                     for c in charges[:10]
+                ]
+            })
     if unusual_msg:
         yield _end(
             ticket_id,
