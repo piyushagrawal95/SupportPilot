@@ -17,7 +17,7 @@ import stripe
 
 from app.api import approvals as approvals_api
 from app.domain.facts import ChargeFacts, CustomerHistory, Limits
-from app.services import actions, orchestrator
+from app.services import actions, orchestrator, replies
 from app.services.planner import Route
 from app.services.understand import Understanding
 
@@ -430,3 +430,101 @@ def test_approval_period_end_verifies_stripe_before_replying(mocker):
     assert len(msg_inserts) == 1
     assert "already cancelled" in msg_inserts[0].lower()
     assert "scheduled to cancel" not in msg_inserts[0].lower()
+
+
+def test_reply_active_unscheduled_subscription_does_not_say_scheduled_or_couldnt_find():
+    text, status, resolved_by, handoff_reason = replies.cancellation_reply_from_state(
+        {"status": "active", "cancel_at_period_end": False},
+        mode="period_end",
+        just_executed=False,
+        ticket_id=213,
+    )
+    assert status == "needs_human"
+    assert resolved_by is None
+    assert handoff_reason == "stripe did not confirm scheduled cancellation"
+    assert "scheduled" not in text.lower()
+    assert "couldn't find" not in text.lower()
+    assert "#213" in text
+
+
+def test_reply_sub_state_none_says_couldnt_find_and_natural_ticket_grammar():
+    text, status, resolved_by, handoff_reason = replies.cancellation_reply_from_state(
+        None,
+        mode="period_end",
+        just_executed=False,
+        ticket_id=213,
+    )
+    assert status == "needs_human"
+    assert resolved_by is None
+    assert handoff_reason == "no cancelable subscription confirmed in Stripe"
+    assert "couldn't find" in text.lower()
+    assert "#213" in text
+    assert "on your account on ticket" not in text.lower()
+
+    # No-ticket-id variant also works cleanly
+    text_no_id, status_no_id, _, _ = replies.cancellation_reply_from_state(
+        None,
+        mode="period_end",
+        just_executed=False,
+        ticket_id=None,
+    )
+    assert status_no_id == "needs_human"
+    assert "couldn't find" in text_no_id.lower()
+    assert "handed this over" in text_no_id.lower()
+
+
+def test_no_payments_branch_active_unscheduled_subscription_hands_off_with_new_message(mocker):
+    _, r, u, _ = _setup_orchestrator_world(mocker, charges=[], wants_immediate=False)
+    sub_active_unscheduled = _active_sub("sub_no_pay", cancel_at_period_end=False)
+
+    mocker.patch(
+        "stripe.Subscription.list",
+        side_effect=lambda **kw: MagicMock(data=[sub_active_unscheduled] if kw.get("status") == "active" else []),
+    )
+    modify_mock = mocker.patch("stripe.Subscription.modify")
+    cancel_mock = mocker.patch("stripe.Subscription.cancel")
+
+    events = list(orchestrator._handle_refund(222, "user-uuid-1", r, u))
+    reply = events[-1]
+
+    modify_mock.assert_not_called()
+    cancel_mock.assert_not_called()
+    assert reply["ticket_status"] == "needs_human"
+    assert reply["handoff_reason"] == "stripe did not confirm scheduled cancellation"
+    assert "scheduled" not in reply["text"].lower()
+    assert "couldn't find" not in reply["text"].lower()
+    assert "#222" in reply["text"]
+
+
+def test_modify_stale_response_is_overridden_by_stripe_retrieve(mocker):
+    """If Stripe modify() returns stale cached data (e.g. cancel_at_period_end=False),
+    execute_cancellation re-reads Subscription.retrieve() and uses the real Stripe state."""
+    sub_before = _active_sub("sub_stale", cancel_at_period_end=False)
+    sub_stale_modify = _active_sub("sub_stale", cancel_at_period_end=False)
+    sub_real_retrieve = _active_sub("sub_stale", cancel_at_period_end=True, period_end_ts=JAN_2_2027_TS)
+
+    mocker.patch(
+        "stripe.Subscription.list",
+        side_effect=lambda **kw: MagicMock(data=[sub_before] if kw.get("status") == "active" else []),
+    )
+    mocker.patch("stripe.Subscription.modify", return_value=sub_stale_modify)
+    retrieve_mock = mocker.patch("stripe.Subscription.retrieve", return_value=sub_real_retrieve)
+
+    act_conn = MagicMock()
+    act_conn.execute.return_value.fetchone.side_effect = [None, _open_settings(), {"id": 301}]
+    act_pool = MagicMock()
+    act_pool.connection.return_value.__enter__.return_value = act_conn
+
+    res = actions.execute_cancellation(
+        act_pool,
+        ticket_id=223,
+        stripe_customer_id="cus_stale",
+        mode="period_end",
+        executed_by="ai_auto",
+    )
+
+    retrieve_mock.assert_called_once_with("sub_stale")
+    assert res.status == "done"
+    assert res.cancel_at_period_end is True
+    assert res.period_end_ts == JAN_2_2027_TS
+

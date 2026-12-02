@@ -97,10 +97,18 @@ def cancellation_reply_from_state(
             None,
         )
 
-    ticket_ref = f" on ticket #{ticket_id}" if ticket_id is not None else ""
+    target = f"ticket #{ticket_id}" if ticket_id is not None else "this"
+
+    if st in ("active", "trialing", "past_due"):
+        return (
+            f"I couldn't confirm the cancellation in Stripe, so I've handed {target} over to our support team to complete it for you.",
+            "needs_human",
+            None,
+            "stripe did not confirm scheduled cancellation",
+        )
+
     return (
-        f"I couldn't find an active cancelable subscription on your account{ticket_ref}, "
-        "so I've handed this over to our support team to check your billing directly.",
+        f"I couldn't find an active cancelable subscription on your account, so I've handed {target} over to our support team to check your billing directly.",
         "needs_human",
         None,
         "no cancelable subscription confirmed in Stripe",
