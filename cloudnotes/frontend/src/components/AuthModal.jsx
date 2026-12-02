@@ -235,17 +235,26 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
 
         {/* Form */}
         <form onSubmit={submit} className="space-y-4">
+          {!recovery && mode === "signup" && (
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1.5">Full Name</label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={80}
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                autoComplete="name"
+                placeholder="Your full name"
+                className="w-full rounded-xl border border-line bg-paper/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"
+              />
+            </div>
+          )}
+
           {!recovery && (
             <div>
               <label className="block text-xs font-semibold text-ink mb-1.5">Email address</label>
-              {mode==="signup" && !recovery && (
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1.5">Full Name</label>
-                  <input type="text" required minLength={2} maxLength={80} value={fullName} onChange={(e)=>setFullName(e.target.value)}
-                  autoComplete="name" placeholder="Your full name" className="w-full rounded-xl border border-line bg-paper/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"/>
-
-                </div>
-              )}
               <input
                 type="email"
                 required
@@ -278,6 +287,20 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                 )}
               </div>
               <div className="relative">
+                <svg
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-muted"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"
+                  />
+                </svg>
                 <input
                   type={showPassword ? "text" : "password"}
                   required
@@ -286,7 +309,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete={mode === "signup" || recovery ? "new-password" : "current-password"}
                   placeholder="••••••••"
-                  className="w-full rounded-xl border border-line bg-paper/50 pl-3.5 pr-11 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"
+                  className="w-full rounded-xl border border-line bg-paper/50 pl-11 pr-11 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"
                 />
                 <button
   type="button"
