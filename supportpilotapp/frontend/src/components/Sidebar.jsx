@@ -12,6 +12,8 @@ import {
   UserCheck,
   User,
   Eye,
+  FlaskConical,
+  BookOpen
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
@@ -52,6 +54,9 @@ export default function Sidebar({
     { id: "users", label: "Users & Staff", icon: Users, adminOnly: true },
     { id: "activity", label: "Activity Log", icon: ScrollText },
     { id: "performance", label: "AI Performance", icon: TrendingUp },
+    {id:"tests", label:"Test Suite", icon:FlaskConical, adminOnly:true}
+    {id:"decision_log", label:"Decision Log", icon: BookOpen},
+    
     { id: "settings", label: "Settings", icon: Settings, adminOnly: true },
   ];
 
