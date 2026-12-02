@@ -63,11 +63,11 @@ def _setup_orchestrator_world(mocker, charges, *, wants_immediate=False, watchin
     mock_conn = MagicMock()
     mock_conn.execute.return_value.fetchone.side_effect = [
         {"stripe_customer_id": "cus_test_1"},  # get_stripe_customer_id
-        {"n": 0},                              # detect_unusual_activity count_24h
-        {"n": 0},                              # detect_unusual_activity refund_1h
         settings_row,                          # load_limits settings
         {"total": 0},                          # load_limits today's auto refunds
         None,                                  # load_history recent_refund
+        {"n": 0},                              # detect_unusual_activity count_24h (sirf paise wale action par)
+        {"n": 0},                              # detect_unusual_activity refund_1h (sirf paise wale action par)
     ]
     mock_pool = MagicMock()
     mock_pool.connection.return_value.__enter__.return_value = mock_conn
@@ -527,4 +527,3 @@ def test_modify_stale_response_is_overridden_by_stripe_retrieve(mocker):
     assert res.status == "done"
     assert res.cancel_at_period_end is True
     assert res.period_end_ts == JAN_2_2027_TS
-

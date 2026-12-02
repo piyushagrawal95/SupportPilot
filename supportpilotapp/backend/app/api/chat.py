@@ -27,13 +27,22 @@ class ChatIn(BaseModel):
 def _find_or_create_ticket(conn, user_id: str, ticket_id: int | None):
     if ticket_id is not None:
         # Ticket isi customer ki honi chahiye, warna "nahi mila" (dusre ka ticket kabhi nahi dikhta)
-        t = conn.execute("select id, status from tickets where id=%s and customer_ref=%s",
-                         (ticket_id, user_id)).fetchone()
+        t = conn.execute(
+            "select id, status, (updated_at > now() - interval '10 minutes') as recent "
+            "from tickets where id=%s and customer_ref=%s",
+            (ticket_id, user_id)).fetchone()
         if not t:
             raise HTTPException(status_code=404, detail="Ticket not found")
         if t["status"] not in TERMINAL:
             return t
-        # Ticket khatam ho chuka: neeche naya ticket banega
+        # Abhi-abhi AI ne resolve kiya tha (10 min ke andar): wahi conversation, wahi ticket
+        if t["status"] == "resolved_by_ai" and t["recent"]:
+            conn.execute("update tickets set status='open', updated_at=now() where id=%s", (t["id"],))
+            conn.execute(
+                "insert into ticket_events (ticket_id, kind, actor) values (%s, 'ticket_reopened', 'system')",
+                (t["id"],))
+            return {"id": t["id"], "status": "open"}
+        # Purana ya closed ticket: neeche naya ticket banega
 
     cust = conn.execute("select id, stripe_customer_id from customers where cloudnotes_user_id=%s::uuid",
                         (user_id,)).fetchone()

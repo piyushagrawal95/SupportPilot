@@ -433,34 +433,20 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
     charges = fetch_charge_facts(scid)          # Stripe se, customer ke shabdon se nahi
     now = datetime.now(timezone.utc)
     with pool.connection() as conn:
-        unusual = limits.detect_unusual_activity(conn, scid, ticket_id)
-        if unusual:
-            _log(conn, ticket_id, "unusual_activity_detected", "ai", unusual)
-            unusual_msg = True
-        else:
-            unusual_msg = False
-            limits_data = load_limits(conn, r.use_case)
-            history = load_history(conn, scid)
-            conn.execute("update tickets set stripe_customer_id=%s where id=%s and stripe_customer_id is null",
-                         (scid, ticket_id))
-            _log(conn,ticket_id,"facts_checked","system",{
-                "customer_exists":True,
-                "stripe_customer_id":scid,
-                "recent_charges":[
-                    {"charge_id":c.charge_id,"amount":c.amount_cents,
-                     "refunded_cents":c.refunded_cents,"status":"succeeded",
-                     "created_at":c.created_at.isoformat()}
-                     for c in charges[:10]
-                ]
-            })
-    if unusual_msg:
-        yield _end(
-            ticket_id,
-            "Your request has been routed to our senior support team for review due to multiple recent activities on your account. An agent will follow up with you shortly.",
-            "needs_human",
-            handoff_reason=f"unusual_activity: {unusual['reason']}",
-        )
-        return
+        limits_data = load_limits(conn, r.use_case)
+        history = load_history(conn, scid)
+        conn.execute("update tickets set stripe_customer_id=%s where id=%s and stripe_customer_id is null",
+                     (scid, ticket_id))
+        _log(conn, ticket_id, "facts_checked", "system", {
+            "customer_exists": True,
+            "stripe_customer_id": scid,
+            "recent_charges": [
+                {"charge_id": c.charge_id, "amount": c.amount_cents,
+                 "refunded_cents": c.refunded_cents, "status": "succeeded",
+                 "created_at": c.created_at.isoformat()}
+                for c in charges[:10]
+            ]
+        })
 
     wants_imm = getattr(u, "wants_immediate_cancel", False) if u else False
     target_period = getattr(u, "target_period", "latest") if u else "latest"
@@ -511,6 +497,24 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
     if plan.kind == "no_duplicate":
         yield _end(ticket_id, replies.no_duplicate_found(), "open", use_case=r.use_case)
         return
+
+    # Velocity check sirf tab, jab AI khud paisa hilane wala ho
+    if d and d.outcome == Outcome.ALLOW and d.amount_cents > 0:
+        with pool.connection() as conn:
+            unusual = limits.detect_unusual_activity(conn, scid, ticket_id)
+            if unusual:
+                _log(conn, ticket_id, "unusual_activity_detected", "ai", unusual)
+        if unusual:
+            yield _end(
+                ticket_id,
+                f"I've sent your request (ticket #{ticket_id}) to our team for a quick review "
+                "before any money is moved. You'll get an update here and by email, "
+                "usually within a few hours.",
+                "needs_human",
+                use_case=r.use_case,
+                handoff_reason=f"unusual_activity: {unusual['reason']}",
+            )
+            return
 
     if r.intent == "cancel_subscription":
         mode = (

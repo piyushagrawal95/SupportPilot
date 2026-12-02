@@ -3,6 +3,11 @@
 from app.domain.facts import CustomerHistory, Limits
 from app.services.actions import CAP_TZ
 
+# Unusual activity ke thresholds (yahin se badlo, code mein kahin aur nahi)
+UNUSUAL_TICKETS_24H = 6   # pehle 3 tha, normal customer ke liye bahut kam tha
+UNUSUAL_REFUNDS_1H = 2    # 1 ghante mein itne ya zyada refund actions = unusual
+
+
 def build_limits(s: dict, auto_refunded_today_cents: int, use_case: str) -> Limits:
     """settings ki row + aaj ka hisaab -> Limits.
     Agar daily cap lag chuka hai (auto_refunds_paused), to cap 0 maante hain: koi bhi
@@ -16,6 +21,8 @@ def build_limits(s: dict, auto_refunded_today_cents: int, use_case: str) -> Limi
         watching_mode=s["watching_mode"],
         auto_mode_for_case=bool((s["auto_mode"] or {}).get(use_case, False)),
     )
+
+
 def load_limits(conn, use_case: str) -> Limits:
     """use_case: 'duplicate_charge' | 'refund' | 'cancellation' | 'failed_payment' (settings.auto_mode ki keys)."""
     s = conn.execute(
@@ -39,25 +46,41 @@ def load_history(conn, stripe_customer_id: str) -> CustomerHistory:
 
 
 def detect_unusual_activity(conn, stripe_customer_id: str, ticket_id: int | None = None) -> dict | None:
-    """Problem 8: Unusual activity detection (Bug 19 fix).
-    Checks velocity and rapid successive refund requests from same customer.
-    If suspicious velocity detected, returns reason to hold for human review."""
-    # Check if > 3 tickets from this customer in past 24 hours
+    """Problem 8: unusual activity detection.
+
+    Ye check SIRF tab chalna chahiye jab AI khud paisa hilane wala ho (orchestrator me wahin lagta hai).
+    Cancel at period end ya card link jaise no-money actions ko ye kabhi nahi rokta.
+
+    Do cheezein dekhta hai:
+      1. Pichle 24 ghante me bahut saare chat tickets (current ticket ginti me nahi,
+         Stripe webhook tickets bhi nahi, kyunki wo customer ne khud nahi banaye).
+      2. Pichle 1 ghante me bahut saare asli refund actions (failed wale nahi ginte).
+
+    Kuch mila to {"unusual": True, "reason": ...} lautata hai, warna None."""
     count_24h = conn.execute(
-        "select count(*) as n from tickets where stripe_customer_id = %s and created_at > now() - interval '24 hours'",
-        (stripe_customer_id,),
+        "select count(*) as n from tickets "
+        "where stripe_customer_id = %s and source = 'chat' "
+        "and created_at > now() - interval '24 hours' "
+        "and (%s::bigint is null or id <> %s::bigint)",
+        (stripe_customer_id, ticket_id, ticket_id),
     ).fetchone()["n"]
+    if count_24h >= UNUSUAL_TICKETS_24H:
+        return {
+            "unusual": True,
+            "reason": f"High ticket velocity: {count_24h} other chat tickets in the last 24 hours",
+        }
 
-    if count_24h > 3:
-        return {"unusual": True, "reason": f"High ticket velocity: {count_24h} tickets created within 24 hours"}
-
-    # Check if multiple refund actions attempted within 1 hour
     refund_1h = conn.execute(
-        "select count(*) as n from actions where stripe_customer_id = %s and type = 'refund' and created_at > now() - interval '1 hour'",
+        "select count(*) as n from actions "
+        "where stripe_customer_id = %s and type = 'refund' "
+        "and status in ('pending', 'done') "
+        "and created_at > now() - interval '1 hour'",
         (stripe_customer_id,),
     ).fetchone()["n"]
-
-    if refund_1h > 1:
-        return {"unusual": True, "reason": f"Rapid refund requests: {refund_1h} refund actions in the past hour"}
+    if refund_1h >= UNUSUAL_REFUNDS_1H:
+        return {
+            "unusual": True,
+            "reason": f"Rapid refunds: {refund_1h} refund actions in the past hour",
+        }
 
     return None
