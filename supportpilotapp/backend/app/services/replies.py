@@ -1,8 +1,18 @@
 """Customer ko dikhne wale saare messages"""
+from datetime import datetime, timezone
+
 
 def money(cents: int) -> str:
     """2000 -> '$20.00'. Integer cents ko dollars me badalta hai (float math nahi)."""
     return f"${cents // 100}.{cents % 100:02d}"
+
+
+def format_utc_date(ts: int | None) -> str | None:
+    """Formats a Unix timestamp as a UTC date string like '2 Jan 2027'."""
+    if ts is None:
+        return None
+    dt = datetime.fromtimestamp(int(ts), tz=timezone.utc)
+    return f"{dt.day} {dt.strftime('%b %Y')}"
 
 
 # ---Kaam ho gya (sirf Stripe confirm ke baad use hoga)
@@ -27,9 +37,74 @@ def cancellation_needs_approval(amount_cents: int, ticket_id: int) -> str:
         return (f"Your request to cancel immediately with a prorated refund of {money(amount_cents)} "
                 f"requires approval from our team. Your ticket number is #{ticket_id}. "
                 "You'll get an update here and by email, usually within a few hours.")
-    return (f"Your subscription cancellation request has been scheduled and is awaiting review from our team. "
+    return (f"Your subscription cancellation request has been received and requires approval from our team. "
             f"Your ticket number is #{ticket_id}. You'll get an update here and by email, "
             "usually within a few hours.")
+
+
+def cancellation_reply_from_state(
+    sub_state: dict | None,
+    *,
+    mode: str,
+    amount_cents: int = 0,
+    just_executed: bool = True,
+    wants_immediate_denied_old_charge: bool = False,
+    approved_by_team: bool = False,
+    ticket_id: int | None = None,
+) -> tuple[str, str, str | None, str | None]:
+    """Builds the cancellation reply strictly from the verified Stripe subscription state.
+    Returns (reply_text, ticket_status, resolved_by, handoff_reason)."""
+    st = (sub_state or {}).get("status")
+    cap_end = bool((sub_state or {}).get("cancel_at_period_end", False))
+
+    if st in ("active", "trialing", "past_due") and cap_end:
+        date_str = format_utc_date((sub_state or {}).get("period_end_ts"))
+        on_date = f" on {date_str}" if date_str else " at the end of your current billing period"
+        if wants_immediate_denied_old_charge:
+            text = (
+                "Because your latest payment is older than 30 days, an immediate refund cannot be issued. "
+                f"However, your subscription is scheduled to cancel{on_date}, and you keep access until then with no further charges."
+            )
+        elif approved_by_team:
+            text = (
+                f"Your subscription cancellation has been approved by our team and is scheduled to cancel{on_date}, "
+                "and you keep access until then."
+            )
+        else:
+            text = f"Your subscription is scheduled to cancel{on_date}, and you keep access until then."
+        return text, "resolved_by_ai", ("ai_after_approval" if approved_by_team else "ai"), None
+
+    if st == "canceled":
+        date_str = format_utc_date((sub_state or {}).get("canceled_at_ts"))
+        if mode == "immediate" and just_executed:
+            date_note = f" (effective {date_str})" if date_str else ""
+            refund_note = (
+                f", and a refund of {money(amount_cents)} for the unused portion has been issued"
+                if amount_cents > 0 else ""
+            )
+            prefix = (
+                "Your subscription cancellation has been approved by our team and completed"
+                if approved_by_team
+                else "Your subscription has been cancelled immediately"
+            )
+            return f"{prefix}{date_note}{refund_note}.", "resolved_by_ai", ("ai_after_approval" if approved_by_team else "ai"), None
+
+        date_note = f" on {date_str}" if date_str else ""
+        return (
+            f"Your subscription is already cancelled{date_note}, so no scheduled cancellation is needed.",
+            "resolved_by_ai",
+            ("ai_after_approval" if approved_by_team else "ai"),
+            None,
+        )
+
+    ticket_ref = f" on ticket #{ticket_id}" if ticket_id is not None else ""
+    return (
+        f"I couldn't find an active cancelable subscription on your account{ticket_ref}, "
+        "so I've handed this over to our support team to check your billing directly.",
+        "needs_human",
+        None,
+        "no cancelable subscription confirmed in Stripe",
+    )
 
 #Policy ne mana kia
 _DECLINE_TEXT = {

@@ -1,6 +1,7 @@
 import hashlib
 from datetime import datetime, timezone
 from typing import Literal
+import stripe
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -171,40 +172,122 @@ def decide_approval(
                         conn=conn,
                     )
                     if res.status in ("done", "already_done"):
-                        conn.execute(
-                            """
-                            update approvals
-                            set status = 'approved',
-                                decided_by = %s,
-                                decision_reason = %s,
-                                decided_at = now()
-                            where id = %s
-                            """,
-                            (staff_id, body.reason, approval_id),
-                        )
-                        if mode == "period_end":
-                            reply_text = "Your subscription cancellation has been approved by our team and scheduled for the end of your current billing period."
-                        else:
-                            refund_note = f", and a refund of {replies.money(amount_cents)} for the unused portion has been issued" if amount_cents > 0 else ""
-                            reply_text = f"Your subscription cancellation has been approved by our team{refund_note}."
+                        sub_state = None
+                        verify_err = None
+                        try:
+                            sub_state = actions.verify_subscription_state(a["stripe_customer_id"], subscription_id=res.stripe_ref)
+                        except stripe.StripeError as e:
+                            verify_err = str(e)
 
-                        for tid in linked_tids:
-                            conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, reply_text))
-                            conn.execute("update tickets set status = 'resolved_by_ai', resolved_by = 'ai_after_approval', updated_at = now() where id = %s", (tid,))
+                        if verify_err is not None:
+                            new_app_status = "failed"
+                            err_text = f"Could not verify subscription state in Stripe: {verify_err}"
                             conn.execute(
-                                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_approved', %s, %s)",
-                                (tid, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "reason": body.reason, "mode": mode, "amount_cents": amount_cents})),
+                                """
+                                update approvals
+                                set status = %s,
+                                    decided_by = %s,
+                                    decision_reason = %s,
+                                    decided_at = now()
+                                where id = %s
+                                """,
+                                (new_app_status, staff_id, f"{body.reason} | Execution {new_app_status}: {err_text}", approval_id),
                             )
-                            if tid in ticket_emails:
-                                email_jobs.append({
-                                    "dedupe_key": f"ticket:{tid}:approved_cancellation",
-                                    "to_email": ticket_emails[tid],
-                                    "subject": f"Cancellation approved for ticket #{tid}",
-                                    "text": f"{reply_text}\n\nTicket #{tid}\nCloudNotes Support",
-                                    "ticket_id": tid,
-                                })
-                        conn.commit()
-                        result_payload = {"ok": True, "status": "approved", "action_type": "cancel_subscription"}
+                            for tid in linked_tids:
+                                cust_msg = (
+                                    f"Our team reviewed your subscription cancellation request on ticket #{tid}, "
+                                    "but we could not verify the subscription status with Stripe right now. "
+                                    "Our support team has been notified and will follow up with you by email shortly."
+                                )
+                                conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, cust_msg))
+                                conn.execute(
+                                    "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_execution_failed', %s, %s)",
+                                    (tid, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "error": err_text, "action_type": "cancel_subscription", "approval_status": new_app_status})),
+                                )
+                                conn.execute(
+                                    "update tickets set status = 'needs_human', handoff_reason = %s, updated_at = now() where id = %s",
+                                    (f"Approval execution {new_app_status}: {err_text}", tid),
+                                )
+                                if tid in ticket_emails:
+                                    email_jobs.append({
+                                        "dedupe_key": f"ticket:{tid}:approval_exec_failed",
+                                        "to_email": ticket_emails[tid],
+                                        "subject": f"Update on your cancellation request #{tid}",
+                                        "text": f"{cust_msg}\n\nTicket #{tid}\nCloudNotes Support",
+                                        "ticket_id": tid,
+                                    })
+                            conn.commit()
+                            result_payload = {"ok": False, "status": "execution_failed", "approval_status": new_app_status, "error": err_text}
+                        else:
+                            reply_text, ticket_status, _, handoff_reason = replies.cancellation_reply_from_state(
+                                sub_state,
+                                mode=mode,
+                                amount_cents=amount_cents,
+                                just_executed=(res.status == "done"),
+                                approved_by_team=True,
+                                ticket_id=ticket_id,
+                            )
+                            if ticket_status == "needs_human":
+                                conn.execute(
+                                    """
+                                    update approvals
+                                    set status = 'stale',
+                                        decided_by = %s,
+                                        decision_reason = %s,
+                                        decided_at = now()
+                                    where id = %s
+                                    """,
+                                    (staff_id, f"{body.reason} | Execution stale: {handoff_reason}", approval_id),
+                                )
+                                for tid in linked_tids:
+                                    conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, reply_text))
+                                    conn.execute(
+                                        "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_execution_failed', %s, %s)",
+                                        (tid, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "error": handoff_reason, "action_type": "cancel_subscription", "approval_status": "stale"})),
+                                    )
+                                    conn.execute(
+                                        "update tickets set status = 'needs_human', handoff_reason = %s, updated_at = now() where id = %s",
+                                        (handoff_reason, tid),
+                                    )
+                                    if tid in ticket_emails:
+                                        email_jobs.append({
+                                            "dedupe_key": f"ticket:{tid}:approval_exec_failed",
+                                            "to_email": ticket_emails[tid],
+                                            "subject": f"Update on your cancellation request #{tid}",
+                                            "text": f"{reply_text}\n\nTicket #{tid}\nCloudNotes Support",
+                                            "ticket_id": tid,
+                                        })
+                                conn.commit()
+                                result_payload = {"ok": False, "status": "execution_failed", "approval_status": "stale", "error": handoff_reason}
+                            else:
+                                conn.execute(
+                                    """
+                                    update approvals
+                                    set status = 'approved',
+                                        decided_by = %s,
+                                        decision_reason = %s,
+                                        decided_at = now()
+                                    where id = %s
+                                    """,
+                                    (staff_id, body.reason, approval_id),
+                                )
+                                for tid in linked_tids:
+                                    conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'ai', %s)", (tid, reply_text))
+                                    conn.execute("update tickets set status = 'resolved_by_ai', resolved_by = 'ai_after_approval', updated_at = now() where id = %s", (tid,))
+                                    conn.execute(
+                                        "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_approved', %s, %s)",
+                                        (tid, f"human:{staff_id}", Jsonb({"approver_name": staff_name, "reason": body.reason, "mode": mode, "amount_cents": amount_cents, "stripe_status": (sub_state or {}).get("status"), "cancel_at_period_end": (sub_state or {}).get("cancel_at_period_end")})),
+                                    )
+                                    if tid in ticket_emails:
+                                        email_jobs.append({
+                                            "dedupe_key": f"ticket:{tid}:approved_cancellation",
+                                            "to_email": ticket_emails[tid],
+                                            "subject": f"Cancellation approved for ticket #{tid}",
+                                            "text": f"{reply_text}\n\nTicket #{tid}\nCloudNotes Support",
+                                            "ticket_id": tid,
+                                        })
+                                conn.commit()
+                                result_payload = {"ok": True, "status": "approved", "action_type": "cancel_subscription"}
                     else:
                         new_app_status = "stale" if res.status == "rejected" else "failed"
                         err_text = res.reason or res.message

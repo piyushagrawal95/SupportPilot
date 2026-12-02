@@ -12,6 +12,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
+import stripe
 from psycopg.types.json import Jsonb
 
 from app.core.config import settings
@@ -478,6 +479,33 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
     is_dup = r.intent == "duplicate_charge"
 
     if plan.kind == "no_payments":
+        if r.intent == "cancel_subscription":
+            try:
+                sub_state = actions.verify_subscription_state(scid)
+            except stripe.StripeError as e:
+                yield _end(
+                    ticket_id,
+                    f"I couldn't verify your subscription status with Stripe right now ({e}). I've transferred this to our support team to assist you.",
+                    "needs_human",
+                    use_case="cancellation",
+                    handoff_reason=f"stripe verification failed: {e}",
+                )
+                return
+            reply_text, ticket_status, resolved_by, handoff_reason = replies.cancellation_reply_from_state(
+                sub_state,
+                mode="period_end",
+                just_executed=False,
+                ticket_id=ticket_id,
+            )
+            yield _end(
+                ticket_id,
+                reply_text + (also if ticket_status == "resolved_by_ai" else ""),
+                ticket_status,
+                use_case="cancellation",
+                resolved_by=resolved_by,
+                handoff_reason=handoff_reason,
+            )
+            return
         yield _end(ticket_id, replies.no_payments_found(), "open", use_case=r.use_case)
         return
     if plan.kind == "no_duplicate":
@@ -485,7 +513,11 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
         return
 
     if r.intent == "cancel_subscription":
-        mode = "immediate" if d.rule == "CANCEL_IMMEDIATE_PARTIAL_REFUND" else "period_end"
+        mode = (
+            "immediate"
+            if (d.rule == "CANCEL_IMMEDIATE_PARTIAL_REFUND" or "CANCEL_IMMEDIATE_PARTIAL_REFUND" in (d.reason or ""))
+            else "period_end"
+        )
         if d.outcome == Outcome.BLOCK:
             yield _end(ticket_id, replies.declined(d.rule, ticket_id) + also, "resolved_by_ai",
                        use_case=r.use_case, resolved_by="ai")
@@ -508,6 +540,21 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
                                    action_type="cancel_subscription", mode=mode)
             return
         if res.status not in ("done", "already_done"):
+            if "no active subscription" in (res.reason or "").lower() or "no cancelable subscription" in (res.reason or "").lower():
+                reply_text, ticket_status, resolved_by, handoff_reason = replies.cancellation_reply_from_state(
+                    None,
+                    mode=mode,
+                    just_executed=False,
+                    ticket_id=ticket_id,
+                )
+                yield _end(
+                    ticket_id,
+                    reply_text,
+                    ticket_status,
+                    use_case="cancellation",
+                    handoff_reason=handoff_reason,
+                )
+                return
             yield _end(
                 ticket_id,
                 f"We encountered an issue while processing your cancellation ({res.reason}). I have transferred this to our support team to complete manually for you.",
@@ -517,20 +564,49 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
             )
             return
 
-        if mode == "period_end":
-            if wants_imm and plan.charge and (now - plan.charge.created_at > timedelta(days=30)):
-                reply_text = (
-                    "Because your latest payment is older than 30 days, an immediate refund cannot be issued. "
-                    "However, your subscription has been successfully scheduled to cancel at the end of your current billing period. "
-                    "You will retain full access until then with no further charges."
-                )
-            else:
-                reply_text = "Your subscription has been scheduled to cancel at the end of your current billing period. You retain full access until then."
-        else:
-            refund_note = f", and a refund of {replies.money(d.amount_cents)} for the unused portion has been issued" if d.amount_cents > 0 else ""
-            reply_text = f"Your subscription has been cancelled immediately{refund_note}."
+        # Always re-read live Stripe subscription state before telling the customer anything about cancellation.
+        try:
+            sub_state = actions.verify_subscription_state(scid, subscription_id=res.stripe_ref)
+        except stripe.StripeError as e:
+            yield _end(
+                ticket_id,
+                f"We could not verify your subscription status with Stripe right now ({e}). I have transferred this to our support team to confirm and follow up with you.",
+                "needs_human",
+                use_case="cancellation",
+                handoff_reason=f"stripe verification failed after cancellation: {e}",
+            )
+            return
 
-        yield _end(ticket_id, reply_text + also, "resolved_by_ai", use_case="cancellation", resolved_by="ai")
+        with pool.connection() as conn:
+            _log(conn, ticket_id, "subscription_state_verified", "system", {
+                "mode": mode,
+                "action_status": res.status,
+                "stripe_subscription_id": (sub_state or {}).get("id") or res.stripe_ref,
+                "stripe_status": (sub_state or {}).get("status"),
+                "cancel_at_period_end": (sub_state or {}).get("cancel_at_period_end"),
+                "period_end_ts": (sub_state or {}).get("period_end_ts"),
+                "canceled_at_ts": (sub_state or {}).get("canceled_at_ts"),
+            })
+
+        wants_imm_denied_old = bool(
+            mode == "period_end" and wants_imm and plan.charge and (now - plan.charge.created_at > timedelta(days=30))
+        )
+        reply_text, ticket_status, resolved_by, handoff_reason = replies.cancellation_reply_from_state(
+            sub_state,
+            mode=mode,
+            amount_cents=d.amount_cents,
+            just_executed=(res.status == "done"),
+            wants_immediate_denied_old_charge=wants_imm_denied_old,
+            ticket_id=ticket_id,
+        )
+        yield _end(
+            ticket_id,
+            reply_text + (also if ticket_status == "resolved_by_ai" else ""),
+            ticket_status,
+            use_case="cancellation",
+            resolved_by=resolved_by,
+            handoff_reason=handoff_reason,
+        )
         return
 
     if d.outcome == Outcome.BLOCK:
