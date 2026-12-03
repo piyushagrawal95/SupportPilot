@@ -20,7 +20,7 @@ export default function PasswordChecklist({ password = "", dark = false }) {
 
   const containerCls = dark
     ? "mt-2 rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 space-y-2"
-    : "mt-2 rounded-xl border border-[#d4e3f3] bg-[#f8fafd] p-2.5 space-y-2";
+    : "mt-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 space-y-2";
 
   const trackCls = dark ? "bg-slate-800" : "bg-slate-200";
   const labelMutedCls = dark ? "text-slate-400" : "text-slate-500";

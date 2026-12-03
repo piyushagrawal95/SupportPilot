@@ -111,6 +111,9 @@ export default function App() {
   const [unreadTicketsCount, setUnreadTicketsCount] = useState(0);
   const [unreadLiveChatIds, setUnreadLiveChatIds] = useState([]);
   const [requestedLiveChatId, setRequestedLiveChatId] = useState(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [performanceData, setPerformanceData] = useState(null);
   const notifiedHandoffIdsRef = useRef(new Set());
   const notifiedApprovalIdsRef = useRef(new Set());
   const prevMaxTicketIdRef = useRef(0);
@@ -164,12 +167,14 @@ export default function App() {
     if (!user) return;
     try {
       const canHandleLive = user.role === "agent" || user.role === "admin";
-      const [ov, lq, ap, mc] = await Promise.all([
+      const [ov, lq, ap, mc, perf] = await Promise.all([
         api.getOverview().catch(() => null),
         api.getLiveQueue().catch(() => []),
         api.getApprovals("pending").catch(() => []),
         canHandleLive ? api.getMyLiveChats().catch(() => null) : Promise.resolve(null),
+        api.getPerformance().catch(() => null),
       ]);
+      if (perf) setPerformanceData(perf);
 
       if (ov) {
         setOverview(ov);
@@ -349,10 +354,10 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
-        <div className="flex items-center gap-3 text-slate-400">
-          <div className="h-6 w-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-          <span className="font-semibold text-sm">Initializing SupportPilot…</span>
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
+        <div className="flex items-center gap-3 text-[#64748B]">
+          <div className="h-5 w-5 border-2 border-[#635BFF] border-t-transparent rounded-full animate-spin" />
+          <span className="font-medium text-sm">Initializing SupportPilot…</span>
         </div>
       </div>
     );
@@ -389,12 +394,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#edf4fb] text-slate-800 flex overflow-hidden relative selection:bg-blue-600 selection:text-white">
-      {/* Ambient background accents in soft light blue */}
-      <div className="fixed top-0 left-64 w-96 h-96 bg-blue-300/15 rounded-full blur-3xl pointer-events-none" />
-      <div className="fixed bottom-10 right-10 w-96 h-96 bg-indigo-200/20 rounded-full blur-3xl pointer-events-none" />
-      <div className="fixed top-1/2 right-1/3 w-80 h-80 bg-sky-200/20 rounded-full blur-3xl pointer-events-none" />
-
+    <div className="min-h-screen bg-[#F8FAFC] text-[#111827] flex overflow-hidden relative selection:bg-[#635BFF] selection:text-white">
       {/* Sidebar Navigation */}
       <Sidebar
         activeTab={activeTab === "ticket_detail" ? "tickets" : activeTab}
@@ -408,17 +408,24 @@ export default function App() {
         liveQueueCount={liveQueue.length}
         unreadLiveMessagesCount={unreadLiveChatIds.length}
         pendingApprovalsCount={pendingApprovals.length}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
       />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden">
+      <div className="flex-1 flex flex-col h-screen min-w-0 overflow-hidden">
         <Header
           title={pageTitles[activeTab] || "SupportPilot"}
+          breadcrumb={activeTab === "ticket_detail" ? "Tickets" : "SupportPilot"}
           overview={overview}
           soundEnabled={soundEnabled}
           setSoundEnabled={setSoundEnabled}
           liveQueueCount={liveQueue.length}
           unreadTicketsCount={unreadTicketsCount}
+          pendingApprovalsCount={pendingApprovals.length}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
           onNavigate={(tab) => {
             setSelectedTicketId(null);
             if (tab === "tickets") setUnreadTicketsCount(0);
@@ -430,6 +437,8 @@ export default function App() {
           {activeTab === "overview" && (
             <OverviewView
               overview={overview}
+              performance={performanceData}
+              onRefreshOverview={fetchGlobalTelemetry}
               onNavigate={setActiveTab}
               onSelectTicket={handleSelectTicket}
             />
@@ -489,52 +498,55 @@ export default function App() {
       {(newTicketToast || newMessageToast || newApprovalToast) && (
         <div className="fixed bottom-6 right-6 z-[9999] max-w-sm w-full flex flex-col gap-3 pointer-events-none">
           {newApprovalToast && (
-            <div className="pointer-events-auto w-full bg-white border-2 border-amber-400 rounded-2xl p-4 shadow-2xl animate-in slide-in-from-bottom-5 duration-200">
+            <div className="pointer-events-auto w-full bg-white border border-amber-300 rounded-2xl p-4 shadow-xl">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600 mt-0.5 border border-amber-200 shrink-0">
-                    <CheckCircle2 className="h-5 w-5" />
+                  <div className="p-2 rounded-xl bg-amber-50 text-amber-600 mt-0.5 border border-amber-200 shrink-0">
+                    <CheckCircle2 className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-slate-900">
-                        Approval Needed • Ticket #{newApprovalToast.ticket_id}
+                      <span className="font-semibold text-xs text-[#111827]">
+                        Approval Needed · Ticket #{newApprovalToast.ticket_id}
                       </span>
                       <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
                     </div>
-                    <p className="text-xs text-slate-600 font-mono mt-0.5 truncate">
+                    <p className="text-xs text-[#64748B] font-mono mt-0.5 truncate">
                       {newApprovalToast.customer_email || "Customer"}
                     </p>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
                         {newApprovalToast.action_type === "cancel_subscription"
-                          ? "Cancellation"
+                          ? "Subscription Change"
                           : `Refund $${((newApprovalToast.amount_cents || 0) / 100).toFixed(2)}`}
                       </span>
                     </div>
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setNewApprovalToast(null)}
-                  className="text-slate-400 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100 shrink-0"
+                  className="text-[#64748B] hover:text-[#111827] text-xs p-1 rounded-lg hover:bg-slate-100 shrink-0 cursor-pointer"
                 >
                   ✕
                 </button>
               </div>
-              <div className="mt-3 pt-2.5 border-t border-[#d4e3f3] flex items-center justify-end gap-2">
+              <div className="mt-3 pt-2.5 border-t border-[#E2E8F0] flex items-center justify-end gap-2">
                 <button
+                  type="button"
                   onClick={() => setNewApprovalToast(null)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800"
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold text-[#64748B] hover:text-[#111827] cursor-pointer"
                 >
                   Dismiss
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     setSelectedTicketId(null);
                     setActiveTab("approvals");
                     setNewApprovalToast(null);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold transition flex items-center gap-1 cursor-pointer"
                 >
                   <span>Review Approval</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -544,44 +556,47 @@ export default function App() {
           )}
 
           {newMessageToast && (
-            <div className="pointer-events-auto w-full bg-white border-2 border-emerald-400 rounded-2xl p-4 shadow-2xl animate-in slide-in-from-bottom-5 duration-200">
+            <div className="pointer-events-auto w-full bg-white border border-emerald-300 rounded-2xl p-4 shadow-xl">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 mt-0.5 border border-emerald-100 shrink-0">
-                    <MessageSquare className="h-5 w-5" />
+                  <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600 mt-0.5 border border-emerald-200 shrink-0">
+                    <MessageSquare className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-slate-900">
-                        New Message • Live Chat #{newMessageToast.id}
+                      <span className="font-semibold text-xs text-[#111827]">
+                        New Message · Live Chat #{newMessageToast.id}
                       </span>
                       <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                     </div>
-                    <p className="text-[11px] text-slate-500 font-mono mt-0.5 truncate">
+                    <p className="text-[11px] text-[#64748B] font-mono mt-0.5 truncate">
                       {newMessageToast.customer_email || "Customer"}
                     </p>
                     {newMessageToast.message && (
-                      <p className="text-xs text-slate-700 mt-1.5 line-clamp-2 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                      <p className="text-xs text-[#111827] mt-1.5 line-clamp-2 bg-[#F8FAFC] px-2.5 py-1.5 rounded-lg border border-[#E2E8F0]">
                         "{newMessageToast.message}"
                       </p>
                     )}
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setNewMessageToast(null)}
-                  className="text-slate-400 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100 shrink-0"
+                  className="text-[#64748B] hover:text-[#111827] text-xs p-1 rounded-lg hover:bg-slate-100 shrink-0 cursor-pointer"
                 >
                   ✕
                 </button>
               </div>
-              <div className="mt-3 pt-2.5 border-t border-[#d4e3f3] flex items-center justify-end gap-2">
+              <div className="mt-3 pt-2.5 border-t border-[#E2E8F0] flex items-center justify-end gap-2">
                 <button
+                  type="button"
                   onClick={() => setNewMessageToast(null)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800"
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold text-[#64748B] hover:text-[#111827] cursor-pointer"
                 >
                   Dismiss
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     setSelectedTicketId(null);
                     setRequestedLiveChatId(newMessageToast.id);
@@ -589,7 +604,7 @@ export default function App() {
                     setActiveTab("live");
                     setNewMessageToast(null);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center gap-1 cursor-pointer"
                 >
                   <span>Open Chat</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -599,47 +614,50 @@ export default function App() {
           )}
 
           {newTicketToast && (
-            <div className="pointer-events-auto w-full bg-white border-2 border-blue-400 rounded-2xl p-4 shadow-2xl animate-in slide-in-from-bottom-5 duration-200">
+            <div className="pointer-events-auto w-full bg-white border border-indigo-200 rounded-2xl p-4 shadow-xl">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="p-2.5 rounded-xl bg-blue-50 text-blue-600 mt-0.5 border border-blue-100">
-                    <Ticket className="h-5 w-5" />
+                  <div className="p-2 rounded-xl bg-indigo-50 text-[#635BFF] mt-0.5 border border-indigo-200">
+                    <Ticket className="h-4 w-4" />
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-slate-900">New Ticket #{newTicketToast.id}</span>
+                      <span className="font-semibold text-xs text-[#111827]">New Ticket #{newTicketToast.id}</span>
                       <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
                     </div>
-                    <p className="text-xs text-slate-600 font-mono mt-0.5 truncate max-w-[200px]">
+                    <p className="text-xs text-[#64748B] font-mono mt-0.5 truncate max-w-[200px]">
                       {newTicketToast.customer_email || "Customer"}
                     </p>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
-                        {(newTicketToast.use_case || newTicketToast.source || "ticket").replace("_", " ")}
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-indigo-50 text-[#635BFF] border border-indigo-200">
+                        {(newTicketToast.use_case || newTicketToast.source || "ticket").replaceAll("_", " ")}
                       </span>
                     </div>
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setNewTicketToast(null)}
-                  className="text-slate-400 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100"
+                  className="text-[#64748B] hover:text-[#111827] text-xs p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
                 >
                   ✕
                 </button>
               </div>
-              <div className="mt-3 pt-2.5 border-t border-[#d4e3f3] flex items-center justify-end gap-2">
+              <div className="mt-3 pt-2.5 border-t border-[#E2E8F0] flex items-center justify-end gap-2">
                 <button
+                  type="button"
                   onClick={() => setNewTicketToast(null)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800"
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold text-[#64748B] hover:text-[#111827] cursor-pointer"
                 >
                   Dismiss
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     handleSelectTicket(newTicketToast.id);
                     setNewTicketToast(null);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold shadow-sm transition flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] text-white text-xs font-semibold transition flex items-center gap-1 cursor-pointer"
                 >
                   <span>View Ticket</span>
                   <ArrowRight className="h-3.5 w-3.5" />

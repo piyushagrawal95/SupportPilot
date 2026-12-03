@@ -8,34 +8,39 @@ import {
   Eye,
   AlertCircle,
   Bell,
-  CheckCircle,
   User,
   Shield,
   UserCheck,
   Headphones,
   ChevronDown,
+  ChevronRight,
   LogOut,
   ArrowUpRight,
   Sparkles,
   Ticket,
+  Menu,
+  Search,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../api";
 
 export default function Header({
   title,
+  breadcrumb = "SupportPilot",
   overview,
   soundEnabled,
   setSoundEnabled,
   liveQueueCount = 0,
   unreadTicketsCount = 0,
+  pendingApprovalsCount = 0,
   onNavigate,
+  onOpenMobileNav,
 }) {
-  const { user, logout, updateAvailability, isAgent } = useAuth();
+  const { user, logout, updateAvailability } = useAuth();
   const [updatingAvail, setUpdatingAvail] = useState(false);
 
-  // Profile Dropdown & Role Upgrade Modal state
   const [profileOpen, setProfileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [targetRole, setTargetRole] = useState("approver");
   const [upgradeReason, setUpgradeReason] = useState("");
@@ -43,13 +48,16 @@ export default function Header({
   const [upgradeSuccess, setUpgradeSuccess] = useState(null);
 
   const menuRef = useRef(null);
+  const notifRef = useRef(null);
   const closeTimeoutRef = useRef(null);
 
-  // Close dropdown on click outside
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (menuRef.current && !menuRef.current.contains(e.target)) {
         setProfileOpen(false);
+      }
+      if (notifRef.current && !notifRef.current.contains(e.target)) {
+        setNotifOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -64,7 +72,7 @@ export default function Header({
   const handleMouseLeave = () => {
     closeTimeoutRef.current = setTimeout(() => {
       setProfileOpen(false);
-    }, 200);
+    }, 180);
   };
 
   const toggleAvailability = async () => {
@@ -89,7 +97,7 @@ export default function Header({
         setUpgradeModalOpen(false);
         setUpgradeSuccess(null);
         setUpgradeReason("");
-      }, 1800);
+      }, 1600);
     } catch (err) {
       alert(err.message || "Failed to submit upgrade request");
     } finally {
@@ -98,11 +106,12 @@ export default function Header({
   };
 
   const isAvailable = user?.availability === "available";
+  const totalAlerts = liveQueueCount + unreadTicketsCount + pendingApprovalsCount;
 
   const roleColors = {
-    admin: "bg-purple-100 text-purple-800 border-purple-200",
-    agent: "bg-blue-100 text-blue-800 border-blue-200",
-    approver: "bg-emerald-100 text-emerald-800 border-emerald-200",
+    admin: "bg-indigo-50 text-[#635BFF] border-indigo-200",
+    agent: "bg-sky-50 text-sky-700 border-sky-200",
+    approver: "bg-emerald-50 text-emerald-700 border-emerald-200",
     viewer: "bg-slate-100 text-slate-700 border-slate-200",
   };
 
@@ -116,150 +125,229 @@ export default function Header({
   const UserRoleIcon = user?.role ? roleIcons[user.role] || User : User;
 
   return (
-    <header className="h-16 border-b border-[#d4e3f3] bg-white/95 backdrop-blur-md px-6 flex items-center justify-between z-20 relative">
-      {/* Title & Page Context */}
-      <div className="flex items-center gap-4">
-        <h1 className="text-lg font-bold text-slate-900 tracking-tight">{title}</h1>
+    <header className="h-16 border-b border-[#E2E8F0] bg-white px-4 lg:px-6 flex items-center justify-between z-20 shrink-0">
+      {/* Left: Mobile Menu + Breadcrumb & Page Title */}
+      <div className="flex items-center gap-3 min-w-0">
+        <button
+          type="button"
+          onClick={onOpenMobileNav}
+          aria-label="Open navigation menu"
+          className="lg:hidden p-2 rounded-xl border border-[#E2E8F0] text-[#64748B] hover:text-[#111827] hover:bg-slate-50 transition"
+        >
+          <Menu className="h-4 w-4" />
+        </button>
+
+        <div className="min-w-0">
+          <div className="hidden sm:flex items-center gap-1 text-[11px] text-[#64748B] font-medium">
+            <span>{breadcrumb}</span>
+            <ChevronRight className="h-3 w-3" />
+            <span className="text-[#111827] truncate">{title}</span>
+          </div>
+          <h1 className="text-base sm:text-lg font-semibold text-[#111827] tracking-tight truncate">
+            {title}
+          </h1>
+        </div>
+
         {overview && (
-          <div className="hidden lg:flex items-center gap-2 text-xs">
+          <div className="hidden xl:flex items-center gap-2 text-xs ml-2">
             {overview.ai_enabled ? (
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-700 font-semibold shadow-sm">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 AI Online
               </span>
             ) : (
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-300 text-rose-700 font-semibold">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-medium">
                 <Power className="h-3 w-3" />
-                AI Emergency Off
+                AI Paused
               </span>
             )}
 
             {overview.watching_mode && (
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-800 font-semibold">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-medium">
                 <Eye className="h-3 w-3" />
                 Watching Mode
               </span>
             )}
 
             {overview.auto_refunds_paused && (
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-300 text-rose-800 font-semibold">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-800 font-medium">
                 <AlertCircle className="h-3 w-3" />
-                Daily Cap Paused
+                Daily Cap Reached
               </span>
             )}
 
-            <span className="text-blue-700 font-mono text-[11px] px-2 py-0.5 rounded bg-blue-50/80 border border-blue-200 font-medium">
-              Stripe: Test Mode
+            <span className="text-[#635BFF] font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 font-medium">
+              Stripe Test Mode
             </span>
           </div>
         )}
       </div>
 
-      {/* Action Controls */}
-      <div className="flex items-center gap-3">
-        {/* Sound chime toggle for live handoffs */}
+      {/* Right: Quick Search, Alerts, Sound, Availability, Profile */}
+      <div className="flex items-center gap-2 sm:gap-2.5">
         <button
-          onClick={() => setSoundEnabled(!soundEnabled)}
-          title={soundEnabled ? "Mute live chat sound alert" : "Enable sound alerts for incoming hand-offs"}
-          className={`p-2 rounded-lg border transition shadow-sm ${
-            soundEnabled
-              ? "bg-white border-[#d4e3f3] text-blue-600 hover:text-blue-700 hover:bg-blue-50"
-              : "bg-slate-100 border-slate-200 text-slate-400 hover:text-slate-600"
-          }`}
+          type="button"
+          onClick={() => onNavigate?.("tickets")}
+          title="Search tickets"
+          className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-xs text-[#64748B] hover:text-[#111827] transition"
         >
-          {soundEnabled ? <Volume2 className="h-4 w-4 text-blue-600" /> : <VolumeX className="h-4 w-4" />}
+          <Search className="h-3.5 w-3.5" />
+          <span>Find ticket…</span>
         </button>
 
-        {/* Live handoff pulse notice */}
         {liveQueueCount > 0 && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-xs font-semibold animate-pulse shadow-sm">
-            <Radio className="h-3.5 w-3.5 text-amber-600 animate-spin" />
-            <span>{liveQueueCount} live handoff{liveQueueCount > 1 ? "s" : ""} waiting!</span>
-          </div>
-        )}
-
-        {/* New tickets alert badge */}
-        {unreadTicketsCount > 0 && (
           <button
-            onClick={() => onNavigate && onNavigate("tickets")}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 border border-blue-300 text-blue-900 text-xs font-bold animate-pulse shadow-sm transition"
-            title="Click to view new tickets"
+            type="button"
+            onClick={() => onNavigate?.("live")}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition"
           >
-            <Ticket className="h-3.5 w-3.5 text-blue-700" />
-            <span>{unreadTicketsCount} new ticket{unreadTicketsCount > 1 ? "s" : ""}!</span>
+            <Radio className="h-3.5 w-3.5 text-amber-600 animate-pulse" />
+            <span>{liveQueueCount} waiting</span>
           </button>
         )}
 
-        {/* Agent Availability Toggle */}
-        <div className="flex items-center gap-2 border-l border-[#d4e3f3] pl-3">
-          <span className="text-xs font-medium text-slate-500 hidden sm:inline">Status:</span>
+        {/* Notifications popover */}
+        <div ref={notifRef} className="relative">
           <button
-            onClick={toggleAvailability}
-            disabled={updatingAvail}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-              isAvailable
-                ? "bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100 shadow-sm"
-                : "bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200"
-            }`}
+            type="button"
+            onClick={() => setNotifOpen((o) => !o)}
+            aria-label="Notifications"
+            className="relative p-2 rounded-xl border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#111827] hover:bg-slate-50 transition"
           >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                isAvailable ? "bg-emerald-500 animate-ping" : "bg-slate-400"
-              }`}
-            />
-            <span className="capitalize">{user?.availability || "away"}</span>
+            <Bell className="h-4 w-4" />
+            {totalAlerts > 0 && (
+              <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-[#635BFF] text-white text-[10px] font-bold flex items-center justify-center">
+                {totalAlerts}
+              </span>
+            )}
           </button>
+          {notifOpen && (
+            <div className="absolute right-0 top-full mt-2 w-72 bg-white border border-[#E2E8F0] rounded-2xl shadow-lg p-3 z-50 space-y-2 text-xs">
+              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
+                <span className="font-semibold text-[#111827]">Action Center</span>
+                <span className="text-[11px] text-[#64748B]">{totalAlerts} active</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen(false);
+                  onNavigate?.("approvals");
+                }}
+                className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 text-left transition"
+              >
+                <span className="text-[#111827] font-medium">Pending approvals</span>
+                <span className="font-mono font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                  {pendingApprovalsCount}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen(false);
+                  onNavigate?.("live");
+                }}
+                className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 text-left transition"
+              >
+                <span className="text-[#111827] font-medium">Live handoffs waiting</span>
+                <span className="font-mono font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+                  {liveQueueCount}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen(false);
+                  onNavigate?.("tickets");
+                }}
+                className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 text-left transition"
+              >
+                <span className="text-[#111827] font-medium">New tickets</span>
+                <span className="font-mono font-semibold text-[#635BFF] bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                  {unreadTicketsCount}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Profile Avatar / Name Hover Dropdown Menu */}
+        {/* Sound toggle */}
+        <button
+          type="button"
+          onClick={() => setSoundEnabled(!soundEnabled)}
+          title={soundEnabled ? "Mute alert chimes" : "Enable alert chimes"}
+          className={`p-2 rounded-xl border transition ${
+            soundEnabled
+              ? "bg-white border-[#E2E8F0] text-[#635BFF] hover:bg-indigo-50"
+              : "bg-slate-100 border-[#E2E8F0] text-[#64748B]"
+          }`}
+        >
+          {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+        </button>
+
+        {/* Availability Toggle */}
+        <button
+          type="button"
+          onClick={toggleAvailability}
+          disabled={updatingAvail}
+          className={`hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+            isAvailable
+              ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100"
+              : "bg-slate-50 border-[#E2E8F0] text-[#64748B] hover:bg-slate-100"
+          }`}
+        >
+          <span className={`h-2 w-2 rounded-full ${isAvailable ? "bg-emerald-500" : "bg-slate-400"}`} />
+          <span className="capitalize">{user?.availability || "away"}</span>
+        </button>
+
+        {/* Profile Menu */}
         <div
           ref={menuRef}
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
-          className="relative pl-2 border-l border-[#d4e3f3]"
+          className="relative pl-2 border-l border-[#E2E8F0]"
         >
           <button
             type="button"
             onClick={() => setProfileOpen(!profileOpen)}
-            className="flex items-center gap-2.5 p-1.5 pr-2.5 rounded-xl hover:bg-blue-50/80 border border-transparent hover:border-blue-200 transition select-none"
+            className="flex items-center gap-2 p-1 pr-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-[#E2E8F0] transition select-none"
           >
-            <div className="h-8 w-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-xs shadow-md shadow-blue-500/20">
+            <div className="h-8 w-8 rounded-lg bg-[#635BFF] flex items-center justify-center text-white font-semibold text-xs">
               {user?.name ? user.name[0].toUpperCase() : "U"}
             </div>
             <div className="text-left hidden md:block">
-              <div className="text-xs font-semibold text-slate-800 truncate max-w-[130px]">
+              <div className="text-xs font-semibold text-[#111827] truncate max-w-[120px]">
                 {user?.name || user?.email}
               </div>
-              <div className="text-[10px] text-slate-500 font-mono uppercase font-bold tracking-wider">
+              <div className="text-[10px] text-[#64748B] font-mono uppercase font-semibold">
                 {user?.role}
               </div>
             </div>
-            <ChevronDown className={`h-3.5 w-3.5 text-slate-500 transition-transform duration-150 ${profileOpen ? "rotate-180" : ""}`} />
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-[#64748B] transition-transform duration-150 ${
+                profileOpen ? "rotate-180" : ""
+              }`}
+            />
           </button>
 
-          {/* Hover / Click Dropdown Menu with hover-bridge before pseudo */}
           {profileOpen && (
-            <div className="absolute right-0 top-full mt-1.5 w-72 bg-white border border-[#d4e3f3] rounded-2xl shadow-2xl p-2.5 z-50 animate-in fade-in zoom-in-95 duration-150 text-slate-800 before:absolute before:-top-2 before:left-0 before:right-0 before:h-2 before:content-['']">
-              {/* Profile Card Header */}
-              <div className="p-3 bg-[#f0f6fc] rounded-xl border border-blue-100 mb-2">
-                <div className="font-bold text-xs text-slate-900 truncate">{user?.name}</div>
-                <div className="text-[11px] text-slate-500 font-mono truncate">{user?.email}</div>
+            <div className="absolute right-0 top-full mt-1.5 w-72 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-2.5 z-50 text-[#111827] before:absolute before:-top-2 before:left-0 before:right-0 before:h-2 before:content-['']">
+              <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] mb-2">
+                <div className="font-semibold text-xs text-[#111827] truncate">{user?.name}</div>
+                <div className="text-[11px] text-[#64748B] font-mono truncate">{user?.email}</div>
                 <div className="mt-2 flex items-center justify-between">
                   <span
-                    className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase border tracking-wider flex items-center gap-1 ${
+                    className={`text-[10px] px-2 py-0.5 rounded-md font-semibold uppercase border tracking-wider inline-flex items-center gap-1 ${
                       roleColors[user?.role] || roleColors.viewer
                     }`}
                   >
                     <UserRoleIcon className="h-3 w-3" />
                     <span>{user?.role}</span>
                   </span>
-                  <span className="text-[10px] text-slate-400 font-mono">ID: #{user?.id}</span>
+                  <span className="text-[10px] text-[#64748B] font-mono">ID #{user?.id}</span>
                 </div>
               </div>
 
-              {/* Action List */}
               <div className="space-y-1">
-                {/* Role Upgrade Option (visible to non-admins like Agent / Approver) */}
                 {user?.role !== "admin" && (
                   <button
                     type="button"
@@ -267,50 +355,40 @@ export default function Header({
                       setProfileOpen(false);
                       setUpgradeModalOpen(true);
                     }}
-                    className="w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100/90 border border-amber-200/90 transition group text-left shadow-sm"
+                    className="w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition text-left"
                   >
                     <div className="flex items-center gap-2">
-                      <Sparkles className="h-4 w-4 text-amber-500 group-hover:scale-110 transition" />
+                      <Sparkles className="h-4 w-4 text-amber-600" />
                       <div>
-                        <div className="font-bold">Request Role Upgrade</div>
-                        <div className="text-[10px] text-amber-700/80">Become Approver or Admin</div>
+                        <div>Request Role Upgrade</div>
+                        <div className="text-[10px] text-amber-700 font-normal">Become Approver or Admin</div>
                       </div>
                     </div>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-amber-600" />
+                    <ArrowUpRight className="h-3.5 w-3.5 text-amber-700" />
                   </button>
                 )}
 
-                {/* Quick Availability Toggle Option */}
                 <button
                   type="button"
-                  onClick={() => {
-                    toggleAvailability();
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-blue-50/70 transition"
+                  onClick={toggleAvailability}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-[#111827] hover:bg-slate-50 transition"
                 >
                   <div className="flex items-center gap-2">
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        isAvailable ? "bg-emerald-500" : "bg-slate-400"
-                      }`}
-                    />
+                    <span className={`h-2 w-2 rounded-full ${isAvailable ? "bg-emerald-500" : "bg-slate-400"}`} />
                     <span>Set {isAvailable ? "Away" : "Available"}</span>
                   </div>
-                  <span className="text-[10px] uppercase font-mono text-slate-400">
-                    {user?.availability}
-                  </span>
+                  <span className="text-[10px] uppercase font-mono text-[#64748B]">{user?.availability}</span>
                 </button>
 
-                <div className="my-1 border-t border-slate-100" />
+                <div className="my-1 border-t border-[#E2E8F0]" />
 
-                {/* Logout Option */}
                 <button
                   type="button"
                   onClick={() => {
                     setProfileOpen(false);
                     logout();
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span>Sign Out</span>
@@ -321,67 +399,68 @@ export default function Header({
         </div>
       </div>
 
-      {/* Role Upgrade Modal - Portaled to document.body so it NEVER clips or cuts off */}
-      {upgradeModalOpen && typeof document !== "undefined" && createPortal(
-        <div className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-[#d4e3f3] rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150">
-            <h3 className="text-base font-bold text-slate-900 mb-1">Request Role Upgrade</h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Submit a role upgrade request to SuperAdmin (Piyush) to become an Approver or Administrator.
-            </p>
+      {upgradeModalOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-6 shadow-xl text-[#111827]">
+              <h3 className="text-base font-semibold text-[#111827] mb-1">Request Role Upgrade</h3>
+              <p className="text-xs text-[#64748B] mb-4">
+                Submit a role upgrade request to Administrator to become an Approver or Admin.
+              </p>
 
-            {upgradeSuccess ? (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold text-center">
-                ✓ {upgradeSuccess}
-              </div>
-            ) : (
-              <form onSubmit={handleUpgradeSubmit} className="space-y-4 text-xs">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Requested Role</label>
-                  <select
-                    value={targetRole}
-                    onChange={(e) => setTargetRole(e.target.value)}
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-500 focus:bg-white shadow-inner font-medium"
-                  >
-                    <option value="approver">Approver (Can approve refunds & cancellations)</option>
-                    <option value="admin">Administrator (Full control & team management)</option>
-                    <option value="viewer">Viewer (Compliance audit)</option>
-                  </select>
+              {upgradeSuccess ? (
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold text-center">
+                  {upgradeSuccess}
                 </div>
+              ) : (
+                <form onSubmit={handleUpgradeSubmit} className="space-y-4 text-xs">
+                  <div>
+                    <label className="block text-[#111827] font-semibold mb-1.5">Requested Role</label>
+                    <select
+                      value={targetRole}
+                      onChange={(e) => setTargetRole(e.target.value)}
+                      className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2.5 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white font-medium"
+                    >
+                      <option value="approver">Approver (Approve refunds & cancellations)</option>
+                      <option value="admin">Administrator (Full control & team management)</option>
+                      <option value="viewer">Viewer (Compliance audit)</option>
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Reason / Note for Admin</label>
-                  <textarea
-                    rows={3}
-                    value={upgradeReason}
-                    onChange={(e) => setUpgradeReason(e.target.value)}
-                    placeholder="e.g. Taking over weekend refund approval duties."
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-500 focus:bg-white shadow-inner"
-                  />
-                </div>
+                  <div>
+                    <label className="block text-[#111827] font-semibold mb-1.5">Reason / Note</label>
+                    <textarea
+                      rows={3}
+                      value={upgradeReason}
+                      onChange={(e) => setUpgradeReason(e.target.value)}
+                      placeholder="e.g. Taking over weekend refund approval duties."
+                      className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
+                    />
+                  </div>
 
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setUpgradeModalOpen(false)}
-                    className="px-3.5 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 font-medium"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submittingUpgrade}
-                    className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-xl font-bold text-white shadow-md shadow-blue-500/20 disabled:opacity-50"
-                  >
-                    {submittingUpgrade ? "Submitting…" : "Send Request to Admin"}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setUpgradeModalOpen(false)}
+                      className="px-3.5 py-2 rounded-xl text-[#64748B] hover:text-[#111827] hover:bg-slate-100 font-medium"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submittingUpgrade}
+                      className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white shadow-sm disabled:opacity-50"
+                    >
+                      {submittingUpgrade ? "Submitting…" : "Send Request"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </header>
   );
 }

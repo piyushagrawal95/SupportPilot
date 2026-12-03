@@ -168,22 +168,24 @@ export default function SettingsView() {
   }
 
   return (
-    <div className="p-8 space-y-8 max-w-5xl mx-auto">
+    <div className="p-4 sm:p-6 space-y-6 max-w-5xl mx-auto text-[#111827]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[#d4e3f3] pb-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-5">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
-            <Settings className="h-5 w-5 text-blue-600" />
-            <span>SupportPilot Governance & Policies</span>
+          <h1 className="text-xl font-bold text-[#111827] tracking-tight flex items-center gap-2.5">
+            <span className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-[#635BFF]">
+              <Settings className="h-4.5 w-4.5" />
+            </span>
+            <span>Governance & Policies</span>
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Emergency switches, hard code financial caps, automated mode per use case, and team roles.
+          <p className="text-xs text-[#64748B] mt-1">
+            Emergency switches, hard-coded financial caps, automation per category, Stripe connection, and staff roles.
           </p>
         </div>
 
         {saveSuccess && (
-          <span className="flex items-center gap-1.5 text-xs text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl shadow-sm">
-            <CheckCircle className="h-4 w-4 text-emerald-600" /> Settings Saved!
+          <span className="inline-flex items-center gap-1.5 text-xs text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
+            <CheckCircle className="h-4 w-4 text-emerald-600" /> Policy Settings Saved
           </span>
         )}
       </div>
@@ -194,65 +196,69 @@ export default function SettingsView() {
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-8">
-        {/* Section 1: Emergency & Safety Switches */}
-        <div className="bg-white border border-[#d4e3f3] rounded-2xl p-6 shadow-sm space-y-6">
-          <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-            <Power className="h-4 w-4 text-rose-500" />
-            <span>Emergency Kill Switch & Mode Switches</span>
-          </h2>
+      <form onSubmit={handleSave} className="space-y-6">
+        {/* Section 1: Emergency & AI Config */}
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
+          <div>
+            <h2 className="text-sm font-semibold text-[#111827] uppercase tracking-wider flex items-center gap-2">
+              <Power className="h-4 w-4 text-rose-500" />
+              <span>Emergency AI Switch & General Config</span>
+            </h2>
+            <p className="text-xs text-[#64748B] mt-1">Control autonomous execution vs. human-supervised mode globally.</p>
+          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {/* Kill Switch */}
-            <div className={`p-4 rounded-xl border transition ${aiEnabled ? "bg-[#f8fafd] border-[#d4e3f3]" : "bg-rose-50 border-rose-300"}`}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className={`p-4 rounded-xl border transition ${aiEnabled ? "bg-[#F8FAFC] border-[#E2E8F0]" : "bg-rose-50 border-rose-300"}`}>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-slate-800">Emergency AI Kill Switch</span>
+                <span className="text-xs font-semibold text-[#111827]">Emergency AI Kill Switch</span>
                 <button
                   type="button"
                   onClick={() => setAiEnabled(!aiEnabled)}
-                  className={`px-3 py-1 rounded-full text-xs font-bold font-mono transition ${
-                    aiEnabled ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm" : "bg-rose-600 text-white animate-pulse"
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold font-mono transition cursor-pointer ${
+                    aiEnabled ? "bg-emerald-600 hover:bg-emerald-700 text-white" : "bg-rose-600 text-white"
                   }`}
                 >
                   {aiEnabled ? "ENABLED" : "AI OFF"}
                 </button>
               </div>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                When switched OFF, the bot still chats with customers, but <strong>every single action</strong> stops and routes to human approvers.
+              <p className="text-xs text-[#64748B] leading-relaxed">
+                When switched OFF, the bot still replies safely, while every account/billing action routes to human approvers.
               </p>
             </div>
 
-            {/* Watching Mode */}
-            <div className={`p-4 rounded-xl border transition ${watchingMode ? "bg-amber-50 border-amber-300" : "bg-[#f8fafd] border-[#d4e3f3]"}`}>
+            <div className={`p-4 rounded-xl border transition ${watchingMode ? "bg-amber-50 border-amber-300" : "bg-[#F8FAFC] border-[#E2E8F0]"}`}>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-slate-800">Watching Mode (Shadow AI)</span>
+                <span className="text-xs font-semibold text-[#111827]">Watching Mode (Shadow AI)</span>
                 <button
                   type="button"
                   onClick={() => setWatchingMode(!watchingMode)}
-                  className={`px-3 py-1 rounded-full text-xs font-bold font-mono transition ${
-                    watchingMode ? "bg-amber-500 text-slate-900 font-extrabold shadow-sm" : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold font-mono transition cursor-pointer ${
+                    watchingMode ? "bg-amber-500 text-slate-950 font-bold" : "bg-slate-200 text-[#64748B] hover:bg-slate-300"
                   }`}
                 >
                   {watchingMode ? "WATCHING ON" : "WATCHING OFF"}
                 </button>
               </div>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                When ON, the AI only generates suggested decisions; humans must approve everything so agreement rate can be measured safely.
+              <p className="text-xs text-[#64748B] leading-relaxed">
+                When ON, AI only suggests decisions and requires approver confirmation before touching Stripe.
               </p>
             </div>
           </div>
         </div>
 
         {/* Section 2: Financial Limits & Daily Cap */}
-        <div className="bg-white border border-[#d4e3f3] rounded-2xl p-6 shadow-sm space-y-6">
-          <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-            <DollarSign className="h-4 w-4 text-emerald-600" />
-            <span>Refund Limits & Safety Caps</span>
-          </h2>
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
+          <div>
+            <h2 className="text-sm font-semibold text-[#111827] uppercase tracking-wider flex items-center gap-2">
+              <DollarSign className="h-4 w-4 text-emerald-600" />
+              <span>Refund Policies & Daily Safety Caps</span>
+            </h2>
+            <p className="text-xs text-[#64748B] mt-1">Server-enforced thresholds protecting against runaway or over-limit refunds.</p>
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-[#111827] mb-1.5">
                 Single Auto Refund Limit ($)
               </label>
               <input
@@ -261,13 +267,13 @@ export default function SettingsView() {
                 max={1000}
                 value={autoLimitDollars}
                 onChange={(e) => setAutoLimitDollars(Number(e.target.value))}
-                className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-500 focus:bg-white"
+                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs font-mono font-semibold text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
               />
-              <p className="text-[11px] text-slate-500 mt-1">Default $50. Anything above goes to Anita.</p>
+              <p className="text-[11px] text-[#64748B] mt-1">Default $50. Above limit requires human approval.</p>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-[#111827] mb-1.5">
                 Daily Safety Cap ($)
               </label>
               <input
@@ -276,51 +282,51 @@ export default function SettingsView() {
                 max={10000}
                 value={dailyCapDollars}
                 onChange={(e) => setDailyCapDollars(Number(e.target.value))}
-                className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-500 focus:bg-white"
+                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs font-mono font-semibold text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
               />
-              <p className="text-[11px] text-slate-500 mt-1">Default $500 total automatic payouts/day.</p>
+              <p className="text-[11px] text-[#64748B] mt-1">Default $500 max automated payouts/day.</p>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-[#111827] mb-1.5">
                 Daily Cap Paused State
               </label>
-              <div className="flex items-center justify-between p-2 rounded-xl bg-[#f8fafd] border border-[#d4e3f3]">
-                <span className="text-xs text-slate-600 font-mono font-semibold">
+              <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                <span className="text-xs text-[#111827] font-mono font-semibold px-1.5">
                   {autoPaused ? "PAUSED" : "ACTIVE"}
                 </span>
                 <button
                   type="button"
                   onClick={() => setAutoPaused(!autoPaused)}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold ${
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                     autoPaused
-                      ? "bg-amber-500 hover:bg-amber-400 text-slate-900"
-                      : "bg-slate-200 hover:bg-slate-300 text-slate-700"
+                      ? "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                      : "bg-slate-200 hover:bg-slate-300 text-[#111827]"
                   }`}
                 >
                   {autoPaused ? "Unpause / Reset" : "Force Pause"}
                 </button>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">Auto pauses when daily cap is reached.</p>
+              <p className="text-[11px] text-[#64748B] mt-1">Auto pauses when daily cap is reached.</p>
             </div>
           </div>
         </div>
 
         {/* Section 3: Automatic Mode per Case Type */}
-        <div className="bg-white border border-[#d4e3f3] rounded-2xl p-6 shadow-sm space-y-4">
-          <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-            <CheckCircle className="h-4 w-4 text-blue-600" />
-            <span>Automatic Mode by Case Type</span>
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-4">
+          <h2 className="text-sm font-semibold text-[#111827] uppercase tracking-wider flex items-center gap-2">
+            <CheckCircle className="h-4 w-4 text-[#635BFF]" />
+            <span>Automation Mode by Category</span>
           </h2>
-          <p className="text-xs text-slate-500">
-            Turn autonomous action ON or OFF individually for each use case:
+          <p className="text-xs text-[#64748B]">
+            Toggle autonomous AI execution individually per billing category:
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
               { id: "duplicate_charge", label: "Duplicate Charges" },
               { id: "refund", label: "Standard Refunds" },
-              { id: "cancellation", label: "Cancellations" },
+              { id: "cancellation", label: "Cancellations & Reactivation" },
               { id: "failed_payment", label: "Failed Payments" },
             ].map((c) => {
               const enabled = autoMode[c.id] || false;
@@ -330,15 +336,15 @@ export default function SettingsView() {
                   onClick={() => setAutoMode({ ...autoMode, [c.id]: !enabled })}
                   className={`p-3.5 rounded-xl border cursor-pointer select-none transition ${
                     enabled
-                      ? "bg-blue-50/80 border-blue-400 text-blue-900 shadow-sm"
-                      : "bg-[#f8fafd] border-[#d4e3f3] text-slate-500 hover:border-slate-400"
+                      ? "bg-indigo-50/70 border-[#635BFF] text-[#111827]"
+                      : "bg-[#F8FAFC] border-[#E2E8F0] text-[#64748B] hover:border-slate-300"
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-bold">{c.label}</span>
+                    <span className="text-xs font-semibold">{c.label}</span>
                     <span
                       className={`h-2.5 w-2.5 rounded-full ${
-                        enabled ? "bg-blue-600" : "bg-slate-300"
+                        enabled ? "bg-[#635BFF]" : "bg-slate-300"
                       }`}
                     />
                   </div>
@@ -356,7 +362,7 @@ export default function SettingsView() {
           <button
             type="submit"
             disabled={saving}
-            className="px-6 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-600/20 transition flex items-center gap-2"
+            className="px-5 py-2.5 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold shadow-sm transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Save className="h-4 w-4" />
             <span>{saving ? "Saving Changes…" : "Save Policy Changes"}</span>
@@ -365,129 +371,132 @@ export default function SettingsView() {
       </form>
 
       {/* Section 4: Team Members & Roles Management */}
-      <div className="bg-white border border-[#d4e3f3] rounded-2xl p-6 shadow-sm space-y-4">
+      <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-            <Users className="h-4 w-4 text-indigo-600" />
+          <h2 className="text-sm font-semibold text-[#111827] uppercase tracking-wider flex items-center gap-2">
+            <Users className="h-4 w-4 text-[#635BFF]" />
             <span>Team Members & Roles</span>
           </h2>
           <button
+            type="button"
             onClick={() => setMemberModal(true)}
-            className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-xs font-semibold flex items-center gap-1.5 transition"
+            className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[#635BFF] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add Member</span>
           </button>
         </div>
 
-        <table className="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr className="border-b border-[#d4e3f3] bg-[#f1f6fc] text-slate-600 uppercase text-[10px]">
-              <th className="py-2.5 px-3">Name</th>
-              <th className="py-2.5 px-3">Email</th>
-              <th className="py-2.5 px-3">Role</th>
-              <th className="py-2.5 px-3">Availability</th>
-              <th className="py-2.5 px-3 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#d4e3f3] font-mono">
-            {data.team?.map((m) => (
-              <tr key={m.id} className="hover:bg-[#f8fafd] transition">
-                <td className="py-2.5 px-3 text-slate-800 font-sans font-semibold">{m.name}</td>
-                <td className="py-2.5 px-3 text-slate-500">{m.email}</td>
-                <td className="py-2.5 px-3">
-                  <span className="capitalize font-bold text-blue-600">{m.role}</span>
-                </td>
-                <td className="py-2.5 px-3">
-                  <span
-                    className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
-                      m.availability === "available"
-                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                        : "bg-slate-100 text-slate-500 border border-slate-200"
-                    }`}
-                  >
-                    {m.availability}
-                  </span>
-                </td>
-                <td className="py-2.5 px-3 text-right font-sans">
-                  {user?.id !== m.id && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteMember(m.id, m.name)}
-                      className="p-1 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition inline-flex items-center gap-1 text-[11px]"
-                      title="Remove member"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Remove</span>
-                    </button>
-                  )}
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] uppercase text-[10px]">
+                <th className="py-2.5 px-3">Name</th>
+                <th className="py-2.5 px-3">Email</th>
+                <th className="py-2.5 px-3">Role</th>
+                <th className="py-2.5 px-3">Availability</th>
+                <th className="py-2.5 px-3 text-right">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-[#E2E8F0] font-mono">
+              {data.team?.map((m) => (
+                <tr key={m.id} className="hover:bg-[#F8FAFC] transition">
+                  <td className="py-2.5 px-3 text-[#111827] font-sans font-semibold">{m.name}</td>
+                  <td className="py-2.5 px-3 text-[#64748B]">{m.email}</td>
+                  <td className="py-2.5 px-3">
+                    <span className="capitalize font-semibold text-[#635BFF] font-sans">{m.role}</span>
+                  </td>
+                  <td className="py-2.5 px-3 font-sans">
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-semibold uppercase border ${
+                        m.availability === "available"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-slate-100 text-[#64748B] border-[#E2E8F0]"
+                      }`}
+                    >
+                      {m.availability}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-sans">
+                    {user?.id !== m.id && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMember(m.id, m.name)}
+                        className="p-1.5 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition inline-flex items-center gap-1 text-[11px] cursor-pointer"
+                        title="Remove member"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Section 5: Stripe Integration Connection */}
-      <div className="bg-white border border-[#d4e3f3] rounded-2xl p-6 shadow-sm space-y-3">
-        <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+      <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-3">
+        <h2 className="text-sm font-semibold text-[#111827] uppercase tracking-wider flex items-center gap-2">
           <CreditCard className="h-4 w-4 text-amber-500" />
           <span>Stripe Gateway Connection</span>
         </h2>
-        <div className="p-4 rounded-xl bg-[#f8fafd] border border-[#d4e3f3] flex items-center justify-between text-xs">
+        <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between gap-3 text-xs">
           <div>
             <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <strong className="text-slate-800">Stripe Test Mode</strong>
-              <span className="font-mono text-slate-500">sk_test_••••••••••••</span>
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <strong className="text-[#111827]">Stripe Test Mode</strong>
+              <span className="font-mono text-[#64748B]">sk_test_••••••••••••</span>
             </div>
-            <p className="text-[11px] text-slate-500 mt-1">
-              Test mode active. No real credit cards or currency charged.
+            <p className="text-[11px] text-[#64748B] mt-1">
+              Test mode enforced cleanly at configuration layer. No live funds are touched.
             </p>
           </div>
-          <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold uppercase text-[10px]">
+          <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold uppercase text-[10px]">
             {data.stripe?.status}
           </span>
         </div>
       </div>
 
-      {/* Add Member Modal - Portaled to document.body */}
+      {/* Add Member Modal */}
       {memberModal &&
         createPortal(
-          <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white border border-[#d4e3f3] rounded-2xl max-w-sm w-full p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
-              <h3 className="text-base font-bold text-slate-900 mb-4">Add Team Member</h3>
+          <div className="fixed inset-0 z-[9999] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-sm w-full p-6 shadow-2xl text-[#111827]">
+              <h3 className="text-base font-bold text-[#111827] mb-4">Add Team Member</h3>
               <form onSubmit={handleAddMember} className="space-y-3 text-xs">
                 <div>
-                  <label className="block text-slate-700 font-medium mb-1">Full Name</label>
+                  <label className="block text-[#111827] font-medium mb-1">Full Name</label>
                   <input
                     type="text"
                     required
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     placeholder="e.g. John Doe"
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 focus:bg-white"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-medium mb-1">Email</label>
+                  <label className="block text-[#111827] font-medium mb-1">Email</label>
                   <input
                     type="email"
                     required
                     value={newEmail}
                     onChange={(e) => setNewEmail(e.target.value)}
                     placeholder="name@cloudnotes.com"
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 focus:bg-white"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-medium mb-1">Role</label>
+                  <label className="block text-[#111827] font-medium mb-1">Role</label>
                   <select
                     value={newRole}
                     onChange={(e) => setNewRole(e.target.value)}
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 focus:bg-white capitalize"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white capitalize"
                   >
                     <option value="agent">Support Agent (Live Chats)</option>
                     <option value="approver">Approver (Finance & Refunds)</option>
@@ -497,14 +506,14 @@ export default function SettingsView() {
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-medium mb-1">Password</label>
+                  <label className="block text-[#111827] font-medium mb-1">Password</label>
                   <PasswordInput
                     required
                     minLength={8}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 focus:bg-white"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
                   />
                   <PasswordChecklist password={newPassword} />
                 </div>
@@ -513,13 +522,13 @@ export default function SettingsView() {
                   <button
                     type="button"
                     onClick={() => setMemberModal(false)}
-                    className="px-3 py-2 text-slate-500 hover:text-slate-800"
+                    className="px-3 py-2 text-[#64748B] hover:text-[#111827] cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-xl font-bold text-white shadow-sm"
+                    className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white cursor-pointer"
                   >
                     Add Member
                   </button>

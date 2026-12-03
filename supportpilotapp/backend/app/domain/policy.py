@@ -130,6 +130,16 @@ def decide_failed_payment_link(limits) -> Decision:
     return _gate_no_money("SEND_UPDATE_CARD_LINK", "Send the customer a secure link to update their card", limits)
 
 
+def decide_reactivation(limits: Limits) -> Decision:
+    """Scheduled cancellation hatana (cancel_at_period_end=False).
+    Paisa nahi jaata, to sirf switches dekhte hain."""
+    return _gate_no_money(
+        "REMOVE_SCHEDULED_CANCELLATION",
+        "Remove the scheduled cancellation and keep the subscription active",
+        limits,
+    )
+
+
 ALWAYS_HUMAN = {"dispute", "account_deletion", "payment_details_change"}
 
 

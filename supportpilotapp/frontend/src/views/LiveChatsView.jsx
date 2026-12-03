@@ -193,82 +193,94 @@ export default function LiveChatsView({
   const isAvailable = user?.availability === "available";
 
   return (
-    <div className="p-6 space-y-5 max-w-7xl mx-auto h-[calc(100vh-6rem)] flex flex-col">
+    <div className="p-4 sm:p-6 space-y-5 max-w-[1440px] mx-auto h-[calc(100vh-4.5rem)] flex flex-col text-[#111827]">
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
-            <Headphones className="h-5 w-5 text-blue-600" />
+          <h1 className="text-xl font-bold text-[#111827] tracking-tight flex items-center gap-2.5">
+            <span className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-[#635BFF]">
+              <Headphones className="h-4.5 w-4.5" />
+            </span>
             <span>Live Chat Operations</span>
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Real-time hand-offs from AI when customers ask for a person, are very upset, or dispute payments.
+          <p className="text-xs text-[#64748B] mt-1">
+            Real-time customer escalations when AI hands off complex, urgent, or dispute conversations.
           </p>
         </div>
 
         {!isAvailable && (
-          <div className="p-2.5 px-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-800 text-xs flex items-center gap-2 shadow-sm">
+          <div className="p-2.5 px-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
-            <span>You are marked <strong>Away</strong>. Set status to <strong>Available</strong> in header to receive chats.</span>
+            <span>
+              You are marked <strong>Away</strong>. Switch status to <strong>Available</strong> in the header to accept new chats.
+            </span>
           </div>
         )}
       </div>
 
       {errorMsg && (
-        <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-800 flex items-center justify-between">
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between">
           <span>{errorMsg}</span>
-          <button onClick={() => setErrorMsg(null)} className="text-rose-600 hover:text-rose-800">✕</button>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="text-rose-600 hover:text-rose-800 font-semibold px-2 cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
-      {/* Main Console Split: Left Queue, Right Live Conversation */}
+      {/* Main Split Console */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-0">
-        {/* Left Column (5 cols): Live Hand-off Queue */}
-        <div className="lg:col-span-5 bg-white border border-[#d4e3f3] rounded-2xl p-4 flex flex-col shadow-sm">
-          <div className="flex items-center justify-between mb-3">
+        {/* Left Column (4 cols): Incoming Handoffs */}
+        <div className="lg:col-span-4 bg-white border border-[#E2E8F0] rounded-2xl flex flex-col shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+          <div className="px-4 py-3.5 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Radio className="h-4 w-4 text-rose-600 animate-pulse" />
-              <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                Incoming Hand-offs ({liveQueue.length})
+              <span className={`h-2 w-2 rounded-full ${liveQueue.length > 0 ? "bg-rose-500 animate-pulse" : "bg-emerald-500"}`} />
+              <h2 className="text-xs font-semibold text-[#111827] uppercase tracking-wider">
+                Incoming Queue ({liveQueue.length})
               </h2>
             </div>
-            <span className="text-[11px] font-mono text-slate-500">Auto-refreshing</span>
+            <span className="text-[11px] font-mono text-[#64748B]">Live sync</span>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
             {liveQueue.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center p-8 text-slate-500 space-y-2">
-                <CheckCircle className="h-8 w-8 text-slate-400" />
-                <p className="text-xs font-medium text-slate-700">Queue is clear</p>
-                <p className="text-[11px] text-slate-500">
-                  No customers currently waiting for a live agent. When AI triggers a hand-off, it will appear here.
+              <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-2">
+                <div className="h-11 w-11 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-emerald-600">
+                  <CheckCircle className="h-5 w-5" />
+                </div>
+                <p className="text-sm font-semibold text-[#111827]">Queue is clear</p>
+                <p className="text-xs text-[#64748B] max-w-xs leading-relaxed">
+                  No customers are waiting for a live agent right now. AI handoffs appear here automatically.
                 </p>
               </div>
             ) : (
               liveQueue.map((ticket) => (
                 <div
                   key={ticket.id}
-                  className="p-3.5 rounded-xl bg-[#f8fafd] border border-amber-300/80 hover:border-amber-400 transition shadow-sm space-y-2.5"
+                  className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] hover:border-[#635BFF]/50 transition space-y-2.5"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono font-bold text-amber-700">
+                    <span className="text-xs font-mono font-semibold text-[#635BFF]">
                       Ticket #{ticket.id}
                     </span>
-                    <span className="text-[11px] font-mono text-slate-500 flex items-center gap-1">
+                    <span className="text-[11px] font-mono text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
                       <Clock className="h-3 w-3" />
                       {ticket.seconds_waiting || 0}s waiting
                     </span>
                   </div>
 
                   <div>
-                    <p className="text-xs font-semibold text-slate-900">
+                    <p className="text-xs font-semibold text-[#111827] truncate">
                       {ticket.customer_email || "Customer"}
                     </p>
                     <p className="text-[11px] text-rose-700 font-medium mt-0.5">
                       Reason: {ticket.handoff_reason || "Escalated by AI"}
                     </p>
                     {ticket.customer_query && (
-                      <p className="text-xs text-slate-700 italic mt-1 bg-white p-2 rounded-lg border border-[#d4e3f3]">
+                      <p className="text-xs text-[#64748B] italic mt-2 bg-white p-2.5 rounded-lg border border-[#E2E8F0] line-clamp-3">
                         "{ticket.customer_query}"
                       </p>
                     )}
@@ -276,17 +288,19 @@ export default function LiveChatsView({
 
                   <div className="flex items-center gap-2 pt-1">
                     <button
+                      type="button"
                       onClick={() => handleAccept(ticket)}
                       disabled={acceptingId === ticket.id}
-                      className="flex-1 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-bold transition shadow-sm disabled:opacity-50"
+                      className="flex-1 py-1.5 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
                     >
                       {acceptingId === ticket.id ? "Connecting…" : "Accept Live Chat"}
                     </button>
                     <button
+                      type="button"
                       onClick={() => onSelectTicket(ticket.id)}
-                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition border border-slate-200"
+                      className="px-3 py-1.5 bg-white hover:bg-slate-50 text-[#111827] rounded-xl text-xs font-semibold transition border border-[#E2E8F0] cursor-pointer"
                     >
-                      View Case
+                      Details
                     </button>
                   </div>
                 </div>
@@ -295,65 +309,70 @@ export default function LiveChatsView({
           </div>
         </div>
 
-        {/* Right Column (7 cols): Active Live Chat Room */}
-        <div className="lg:col-span-7 bg-white border border-[#d4e3f3] rounded-2xl flex flex-col shadow-sm overflow-hidden">
+        {/* Right Column (8 cols): Active Live Chat Console */}
+        <div className="lg:col-span-8 bg-white border border-[#E2E8F0] rounded-2xl flex flex-col shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
           {activeChatTicket ? (
             <>
-                          {myChats.length > 1 && (
-                <div className="flex gap-1.5 px-3.5 pt-2.5 overflow-x-auto border-b border-[#d4e3f3] bg-[#f8fafd]">
+              {myChats.length > 1 && (
+                <div className="flex gap-1.5 px-4 pt-2.5 overflow-x-auto border-b border-[#E2E8F0] bg-[#F8FAFC]">
                   {myChats.map((c) => {
                     const hasUnread = unreadChatIds.includes(c.id) && c.id !== activeChatTicket.id;
                     return (
                       <button
+                        type="button"
                         key={c.id}
                         onClick={() => {
                           setMessages([]);
                           setActiveChatTicket(c);
                           onMarkChatRead?.(c.id);
                         }}
-                        className={`px-2.5 py-1 rounded-t-lg text-[11px] font-mono whitespace-nowrap border border-b-0 flex items-center gap-1.5 ${
+                        className={`px-3 py-1.5 rounded-t-xl text-xs font-mono whitespace-nowrap border border-b-0 flex items-center gap-1.5 cursor-pointer ${
                           c.id === activeChatTicket.id
-                            ? "bg-white text-blue-700 border-[#d4e3f3] font-bold"
-                            : "bg-slate-100 text-slate-600 border-transparent hover:bg-slate-200"
+                            ? "bg-white text-[#635BFF] border-[#E2E8F0] font-semibold"
+                            : "bg-slate-100 text-[#64748B] border-transparent hover:text-[#111827]"
                         }`}
                       >
-                        {hasUnread && <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />}
+                        {hasUnread && <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />}
                         <span>#{c.id} {c.customer_email || "Customer"}</span>
                       </button>
                     );
                   })}
                 </div>
               )}
+
               {/* Active Chat Header */}
-              <div className="p-3.5 border-b border-[#d4e3f3] bg-[#f1f6fc] flex items-center justify-between">
-                <div>
+              <div className="px-5 py-3.5 border-b border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <h2 className="text-xs font-bold text-slate-900">
-                      Live Chat with {activeChatTicket.customer_email || `Customer #${activeChatTicket.id}`}
+                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                    <h2 className="text-sm font-semibold text-[#111827] truncate">
+                      {activeChatTicket.customer_email || `Customer #${activeChatTicket.id}`}
                     </h2>
                   </div>
-                  <p className="text-[11px] text-slate-500 font-mono">
-                    Ticket #{activeChatTicket.id} • Handled by {user?.name || "You"}
+                  <p className="text-[11px] text-[#64748B] font-mono mt-0.5">
+                    Ticket #{activeChatTicket.id} · Assigned to {user?.name || "You"}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <button
+                    type="button"
                     onClick={() => onSelectTicket(activeChatTicket.id)}
-                    className="px-3 py-1.5 rounded-lg bg-white border border-[#d4e3f3] hover:bg-blue-50 text-slate-700 text-xs font-medium shadow-sm"
+                    className="px-3 py-1.5 rounded-xl bg-white border border-[#E2E8F0] hover:bg-slate-50 text-[#111827] text-xs font-semibold cursor-pointer"
                   >
-                    View Timeline
+                    View Ticket
                   </button>
                   <button
+                    type="button"
                     onClick={handleReleaseChat}
-                    className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 text-xs font-semibold"
+                    className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 text-xs font-semibold cursor-pointer"
                   >
-                    Release Chat
+                    Release
                   </button>
                   <button
+                    type="button"
                     onClick={handleCloseChat}
-                    className="px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 text-xs font-semibold"
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
                   >
                     Resolve & Close
                   </button>
@@ -361,17 +380,16 @@ export default function LiveChatsView({
               </div>
 
               {/* Messages Body */}
-              <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-[#edf4fb]/40">
+              <div className="flex-1 p-5 overflow-y-auto space-y-3.5 bg-white">
                 {messages.map((m) => {
                   const isCustomer = m.sender === "customer";
-                  const isAgent = m.sender === "agent";
                   const isSystem = m.sender === "system";
 
                   if (isSystem) {
                     return (
                       <div key={m.id} className="text-center my-2">
-                        <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-white border border-blue-200/60 text-slate-600 shadow-sm">
-                          ⚙️ {m.content}
+                        <span className="text-[11px] font-mono px-3 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[#64748B]">
+                          {m.content}
                         </span>
                       </div>
                     );
@@ -382,14 +400,21 @@ export default function LiveChatsView({
                       key={m.id}
                       className={`flex flex-col ${isCustomer ? "items-start" : "items-end"}`}
                     >
-                      <span className="text-[10px] text-slate-500 font-mono mb-0.5 px-1">
-                        {isCustomer ? "Customer" : "You (Agent)"}
+                      <span className="text-[11px] text-[#64748B] font-medium mb-1 px-1">
+                        {isCustomer ? "Customer" : m.sender === "ai" ? "SupportPilot AI" : "You (Agent)"}
+                        {m.created_at && (
+                          <span className="font-mono text-[10px] ml-1.5">
+                            {new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                          </span>
+                        )}
                       </span>
                       <div
-                        className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                        className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
                           isCustomer
-                            ? "bg-[#e8f1fa] border border-blue-200 text-slate-900 shadow-sm"
-                            : "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/20"
+                            ? "bg-[#F8FAFC] border border-[#E2E8F0] text-[#111827]"
+                            : m.sender === "ai"
+                            ? "bg-emerald-50 border border-emerald-200 text-emerald-950"
+                            : "bg-[#635BFF] text-white shadow-xs"
                         }`}
                       >
                         {m.content}
@@ -400,27 +425,29 @@ export default function LiveChatsView({
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Live Chat Input */}
-              <div className="p-3 border-t border-[#d4e3f3] bg-white">
-                {/* Quick canned responses */}
-                <div className="flex items-center gap-1.5 mb-2 overflow-x-auto pb-1 text-[11px]">
+              {/* Live Chat Composer */}
+              <div className="p-3.5 border-t border-[#E2E8F0] bg-[#F8FAFC]">
+                <div className="flex items-center gap-1.5 mb-2.5 overflow-x-auto pb-0.5 text-[11px]">
                   <button
-                    onClick={() => setReplyText("Hello! I'm taking a look at your account charges right now.")}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 whitespace-nowrap"
+                    type="button"
+                    onClick={() => setReplyText("Hello! I'm reviewing your billing and subscription details right now.")}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0] hover:border-[#635BFF] text-[#111827] font-medium whitespace-nowrap cursor-pointer transition"
                   >
-                    👋 Greeting
+                    Greeting
                   </button>
                   <button
-                    onClick={() => setReplyText("I have confirmed the charge and am processing the refund for you.")}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 whitespace-nowrap"
+                    type="button"
+                    onClick={() => setReplyText("I have confirmed your billing record and am processing the update now.")}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0] hover:border-[#635BFF] text-[#111827] font-medium whitespace-nowrap cursor-pointer transition"
                   >
-                    💳 Confirming refund
+                    Confirm Update
                   </button>
                   <button
+                    type="button"
                     onClick={() => setReplyText("Is there anything else I can assist you with today?")}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 whitespace-nowrap"
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0] hover:border-[#635BFF] text-[#111827] font-medium whitespace-nowrap cursor-pointer transition"
                   >
-                    ❓ Anything else
+                    Anything Else
                   </button>
                 </div>
 
@@ -430,25 +457,27 @@ export default function LiveChatsView({
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                     placeholder="Type message directly to customer in CloudNotes…"
-                    className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                    className="flex-1 bg-white border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs text-[#111827] placeholder-[#64748B] focus:outline-none focus:border-[#635BFF]"
                   />
                   <button
                     type="submit"
                     disabled={!replyText.trim() || sending}
-                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold shadow-md shadow-indigo-600/30 transition disabled:opacity-50 flex items-center gap-1.5"
+                    className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold transition disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    <span>Send</span>
+                    <span>{sending ? "Sending…" : "Send"}</span>
                   </button>
                 </form>
               </div>
             </>
           ) : (
-            <div className="h-full flex flex-col items-center justify-center p-8 text-center text-slate-500 space-y-2">
-              <MessageSquare className="h-10 w-10 text-slate-700" />
-              <p className="text-sm font-semibold text-slate-300">No active live conversation</p>
-              <p className="text-xs text-slate-500 max-w-sm">
-                Click "Accept Live Chat" on any waiting ticket in the queue on the left to start typing to the customer in real-time.
+            <div className="h-full flex flex-col items-center justify-center p-8 text-center space-y-2">
+              <div className="h-12 w-12 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#64748B]">
+                <MessageSquare className="h-5 w-5" />
+              </div>
+              <p className="text-sm font-semibold text-[#111827]">No active conversation selected</p>
+              <p className="text-xs text-[#64748B] max-w-sm leading-relaxed">
+                Accept a waiting ticket from the incoming handoff queue on the left to chat with the customer in real time.
               </p>
             </div>
           )}

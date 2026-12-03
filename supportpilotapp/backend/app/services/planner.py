@@ -11,17 +11,18 @@ from datetime import datetime
 from app.domain.decisions import Decision
 from app.domain.duplicates import find_duplicates
 from app.domain.facts import ChargeFacts, CustomerHistory, Limits
-from app.domain.policy import decide_cancellation, decide_duplicate_refund, decide_refund_request
+from app.domain.policy import decide_cancellation, decide_duplicate_refund, decide_reactivation, decide_refund_request
 from app.services.understand import Understanding
 
 # Ek message me do cheezein hon to is order me pehli wali pehle hoti hai
-PRIORITY = ["duplicate_charge", "refund_request", "cancel_subscription", "failed_payment_help"]
+PRIORITY = ["duplicate_charge", "refund_request", "reactivate_subscription", "cancel_subscription", "failed_payment_help"]
 
 # tickets.use_case column ke allowed values
 USE_CASE = {
     "duplicate_charge": "duplicate_charge",
     "refund_request": "refund",
     "cancel_subscription": "cancellation",
+    "reactivate_subscription": "cancellation",
     "failed_payment_help": "failed_payment",
 }
 
@@ -30,10 +31,11 @@ LABEL = {
     "duplicate_charge": "duplicate charge",
     "refund_request": "refund",
     "cancel_subscription": "cancellation",
+    "reactivate_subscription": "subscription reactivation",
     "failed_payment_help": "failed payment",
 }
 
-SUPPORTED = ("duplicate_charge", "refund_request", "cancel_subscription")   # Bug 13 fix: cancellation is supported
+SUPPORTED = ("duplicate_charge", "refund_request", "cancel_subscription", "reactivate_subscription")   # Bug 13 fix: cancellation is supported
 
 
 
@@ -91,6 +93,9 @@ def plan_refund(intent: str, charges: list[ChargeFacts], history: CustomerHistor
                 target_period: str = "latest") -> Plan:
     """Stripe ke facts se kaunsa charge chunna hai, phir policy.py se faisla.
     charges naye-se-purane order me aate hain (stripe_facts.fetch_charge_facts)."""
+    if intent == "reactivate_subscription":
+        return Plan("decide", None, decide_reactivation(limits))
+
     if not charges:
         return Plan("no_payments")
 

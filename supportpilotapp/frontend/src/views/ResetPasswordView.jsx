@@ -37,16 +37,16 @@ export default function ResetPasswordView({ token }) {
 
   if (success) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4">
-        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-xl p-6 text-center shadow-xl">
-          <CheckCircle2 className="h-12 w-12 text-emerald-500 mx-auto mb-3" />
-          <h2 className="text-lg font-semibold text-white mb-2">Password Reset Complete</h2>
-          <p className="text-sm text-slate-400 mb-6">
+      <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white border border-[#E2E8F0] rounded-2xl p-6 text-center shadow-sm">
+          <CheckCircle2 className="h-12 w-12 text-emerald-600 mx-auto mb-3" />
+          <h2 className="text-lg font-semibold text-[#111827] mb-2">Password Reset Complete</h2>
+          <p className="text-xs text-[#64748B] mb-6">
             Your SupportPilot staff password has been updated securely. You can now log in with your new credentials.
           </p>
           <a
             href="/"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-900/20 transition"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] text-white text-xs font-semibold shadow-sm transition"
           >
             Sign In to Staff Console <ArrowRight className="h-4 w-4" />
           </a>
@@ -56,20 +56,20 @@ export default function ResetPasswordView({ token }) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4">
-      <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-2xl">
-        <div className="flex items-center gap-2.5 mb-5 pb-4 border-b border-slate-800">
-          <div className="h-9 w-9 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+    <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-4">
+      <div className="max-w-md w-full bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm">
+        <div className="flex items-center gap-2.5 mb-5 pb-4 border-b border-[#E2E8F0]">
+          <div className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-[#635BFF]">
             <KeyRound className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-base font-semibold text-white">Reset Staff Password</h1>
-            <p className="text-xs text-slate-400">Enter a secure new password for your account</p>
+            <h1 className="text-base font-semibold text-[#111827]">Reset Staff Password</h1>
+            <p className="text-xs text-[#64748B]">Enter a secure new password for your account</p>
           </div>
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center gap-2 text-rose-300 text-xs">
+          <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-rose-700 text-xs">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -77,36 +77,35 @@ export default function ResetPasswordView({ token }) {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">New Password</label>
+            <label className="block text-xs font-medium text-[#111827] mb-1">New Password</label>
             <PasswordInput
-              dark
               required
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••••••"
-              className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-slate-200 focus:outline-none focus:border-indigo-500"
+              className="w-full text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl py-2.5 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
             />
-            <PasswordChecklist password={password} dark />
+            <PasswordChecklist password={password} />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Confirm New Password</label>
+            <label className="block text-xs font-medium text-[#111827] mb-1">Confirm New Password</label>
             <PasswordInput
-              dark
               required
               minLength={8}
+              leftIcon={KeyRound}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="••••••••••••"
-              className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-slate-200 focus:outline-none focus:border-indigo-500"
+              className="w-full text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl py-2.5 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold shadow-lg shadow-indigo-900/20 transition flex items-center justify-center gap-2"
+            className="w-full py-2.5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition flex items-center justify-center gap-2"
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save New Password"}
           </button>

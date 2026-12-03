@@ -142,7 +142,12 @@ def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, i
     if mode:
         evidence["mode"] = mode
 
-    suggestion = f"Cancel subscription ({rule}): {reason}" if action_type == "cancel_subscription" else f"Refund {replies.money(amount_cents)} ({rule}): {reason}"
+    if action_type == "cancel_subscription" and mode == "reactivate":
+        suggestion = f"Reactivate subscription (remove scheduled cancellation, {rule}): {reason}"
+    elif action_type == "cancel_subscription":
+        suggestion = f"Cancel subscription ({rule}): {reason}"
+    else:
+        suggestion = f"Refund {replies.money(amount_cents)} ({rule}): {reason}"
 
     email_jobs: list[dict] = []
     with pool.connection() as conn:
@@ -223,7 +228,12 @@ def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, i
         _log(conn, ticket_id, "approval_requested", "ai",
              {"approval_id": approval_id, "new": is_new, "action_type": action_type, **evidence})
 
-        action_label = "Cancellation" if action_type == "cancel_subscription" else f"Refund {replies.money(amount_cents)}"
+        if action_type == "cancel_subscription" and mode == "reactivate":
+            action_label = "Subscription Reactivation"
+        elif action_type == "cancel_subscription":
+            action_label = "Cancellation"
+        else:
+            action_label = f"Refund {replies.money(amount_cents)}"
         for target_email, raw_tok in per_approver_tokens:
             approval_link = f"{settings.frontend_url}/approve?token={raw_tok}"
             email_jobs.append({
@@ -243,7 +253,7 @@ def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, i
         emailer.send_once(pool, **job)
 
     if action_type == "cancel_subscription":
-        text = replies.cancellation_needs_approval(amount_cents, ticket_id) + also
+        text = replies.cancellation_needs_approval(amount_cents, ticket_id, mode=mode) + also
     else:
         text = replies.needs_approval(amount_cents, ticket_id, is_dup) + also
     return _end(ticket_id, text, "waiting_for_approval", use_case=use_case)
@@ -473,8 +483,166 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
             ticket_id, text, t["status"], history, t.get("customer_ref"),
             include_account=("general_question" in u.intents),
         )
+    elif r.intent == "reactivate_subscription":
+        yield from _handle_reactivation(ticket_id, t["customer_ref"], r, u)
     else:
         yield from _handle_refund(ticket_id, t["customer_ref"], r, u)
+
+
+def _handle_reactivation(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
+    """Handles removing a scheduled subscription cancellation (cancel_at_period_end=False).
+    Requires customer confirmation before updating Stripe, and verifies live Stripe state afterwards."""
+    with pool.connection() as conn:
+        try:
+            scid = get_stripe_customer_id(conn, user_id)
+        except CustomerNotLinked:
+            scid = None
+    if scid is None:
+        yield _end(ticket_id, replies.not_linked(), "open", use_case="cancellation")
+        return
+
+    with pool.connection() as conn:
+        conn.execute("update tickets set stripe_customer_id=%s where id=%s and stripe_customer_id is null",
+                     (scid, ticket_id))
+
+    also = replies.also_mentioned(r.also) if r.also else ""
+    confirmed = bool(getattr(u, "confirmed_reactivation", False)) if u else False
+
+    if not confirmed:
+        yield _status("Checking your subscription…")
+        try:
+            sub_state = actions.verify_subscription_state(scid)
+        except stripe.StripeError as e:
+            yield _end(
+                ticket_id,
+                f"I couldn't verify your subscription status with Stripe right now ({e}). I've transferred this to our support team to assist you.",
+                "needs_human",
+                use_case="cancellation",
+                handoff_reason=f"stripe verification failed: {e}",
+            )
+            return
+
+        with pool.connection() as conn:
+            _log(conn, ticket_id, "facts_checked", "system", {
+                "customer_exists": True,
+                "stripe_customer_id": scid,
+                "subscription_id": (sub_state or {}).get("id"),
+                "stripe_status": (sub_state or {}).get("status"),
+                "cancel_at_period_end": (sub_state or {}).get("cancel_at_period_end"),
+                "period_end_ts": (sub_state or {}).get("period_end_ts"),
+            })
+
+        reply_text, ticket_status, resolved_by, handoff_reason = replies.reactivation_confirm_prompt(
+            sub_state, ticket_id=ticket_id
+        )
+        yield _end(
+            ticket_id,
+            reply_text + (also if ticket_status == "resolved_by_ai" else ""),
+            ticket_status,
+            use_case="cancellation",
+            resolved_by=resolved_by,
+            handoff_reason=handoff_reason,
+        )
+        return
+
+    now = datetime.now(timezone.utc)
+    with pool.connection() as conn:
+        limits_data = load_limits(conn, "cancellation")
+        history = load_history(conn, scid)
+
+    plan = plan_refund(r.intent, [], history, limits_data, now)
+    d = plan.decision
+    with pool.connection() as conn:
+        _log(conn, ticket_id, "rule_decision", "system", {
+            "intent": r.intent, "plan": plan.kind, "charge_id": None,
+            "outcome": d.outcome.value if d else None, "rule": d.rule if d else None,
+            "reason": d.reason if d else None, "amount_cents": 0,
+        })
+
+    if d and d.outcome == Outcome.NEEDS_APPROVAL:
+        yield _request_approval(ticket_id, None, 0, "cancellation", d.rule, d.reason, False, also,
+                               action_type="cancel_subscription", mode="reactivate")
+        return
+
+    yield _status("Updating your subscription…")
+    res = actions.execute_reactivation(
+        pool,
+        ticket_id=ticket_id,
+        stripe_customer_id=scid,
+        executed_by="ai_auto",
+    )
+    if res.status == "blocked":
+        yield _request_approval(ticket_id, None, 0, "cancellation", res.code, res.reason, False, also,
+                               action_type="cancel_subscription", mode="reactivate")
+        return
+
+    if res.status not in ("done", "already_done"):
+        if res.subscription_status == "canceled":
+            sub_state = {
+                "id": res.stripe_ref,
+                "status": "canceled",
+                "cancel_at_period_end": False,
+                "canceled_at_ts": res.canceled_at_ts,
+            }
+            reply_text, ticket_status, resolved_by, handoff_reason = replies.reactivation_reply_from_state(
+                sub_state, just_executed=False, ticket_id=ticket_id
+            )
+            yield _end(
+                ticket_id,
+                reply_text + (also if ticket_status == "resolved_by_ai" else ""),
+                ticket_status,
+                use_case="cancellation",
+                resolved_by=resolved_by,
+                handoff_reason=handoff_reason,
+            )
+            return
+
+        yield _end(
+            ticket_id,
+            f"We couldn't update your subscription in Stripe right now ({res.reason}). I have transferred this to our support team to assist you directly.",
+            "needs_human",
+            use_case="cancellation",
+            handoff_reason=f"reactivation {res.status}: {res.reason}",
+        )
+        return
+
+    # Always re-read live Stripe subscription state before claiming the scheduled cancellation is removed.
+    try:
+        sub_state = actions.verify_subscription_state(scid, subscription_id=res.stripe_ref)
+    except stripe.StripeError as e:
+        yield _end(
+            ticket_id,
+            f"We could not verify your subscription status with Stripe right now ({e}). I have transferred this to our support team to confirm and follow up with you.",
+            "needs_human",
+            use_case="cancellation",
+            handoff_reason=f"stripe verification failed after reactivation: {e}",
+        )
+        return
+
+    with pool.connection() as conn:
+        _log(conn, ticket_id, "subscription_state_verified", "system", {
+            "mode": "reactivate",
+            "action_status": res.status,
+            "stripe_subscription_id": (sub_state or {}).get("id") or res.stripe_ref,
+            "stripe_status": (sub_state or {}).get("status"),
+            "cancel_at_period_end": (sub_state or {}).get("cancel_at_period_end"),
+            "period_end_ts": (sub_state or {}).get("period_end_ts"),
+            "canceled_at_ts": (sub_state or {}).get("canceled_at_ts"),
+        })
+
+    reply_text, ticket_status, resolved_by, handoff_reason = replies.reactivation_reply_from_state(
+        sub_state,
+        just_executed=(res.status == "done"),
+        ticket_id=ticket_id,
+    )
+    yield _end(
+        ticket_id,
+        reply_text + (also if ticket_status == "resolved_by_ai" else ""),
+        ticket_status,
+        use_case="cancellation",
+        resolved_by=resolved_by,
+        handoff_reason=handoff_reason,
+    )
 
 
 def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:

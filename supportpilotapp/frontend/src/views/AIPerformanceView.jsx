@@ -131,7 +131,7 @@ export default function AIPerformanceView({ onSelectTicket }) {
       {/* Middle Section: Money Refunded Auto vs With Approval & Hand-off Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Money Refunded Comparison */}
-        <div className="bg-white border border-[#d4e3f3] rounded-2xl p-6 shadow-sm">
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm">
           <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
             Financial Exposure: Autonomous vs Approved
           </h2>
@@ -158,11 +158,11 @@ export default function AIPerformanceView({ onSelectTicket }) {
             <div>
               <div className="flex justify-between text-xs font-medium mb-1">
                 <span className="text-slate-700">Human-Approved Payouts (Over $50 / Risk)</span>
-                <span className="text-blue-700 font-mono font-bold">${approved.total_dollars.toFixed(2)}</span>
+                <span className="text-[#635BFF] font-mono font-bold">${approved.total_dollars.toFixed(2)}</span>
               </div>
               <div className="h-3 w-full bg-slate-100 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-blue-600 rounded-full transition-all duration-500"
+                  className="h-full bg-[#635BFF] rounded-full transition-all duration-500"
                   style={{
                     width: `${
                       aiOwn.total_dollars + approved.total_dollars > 0
@@ -174,25 +174,25 @@ export default function AIPerformanceView({ onSelectTicket }) {
               </div>
             </div>
 
-            <p className="text-xs text-slate-500 pt-2 border-t border-[#d4e3f3] leading-relaxed">
-              Every automated payout is strictly governed by the <strong>$50 single limit</strong> and <strong>$500 daily safety cap</strong> in code.
+            <p className="text-xs text-[#64748B] pt-2 border-t border-[#E2E8F0] leading-relaxed">
+              Every automated payout is strictly governed by the <strong>$50 single limit</strong> and <strong>$500 daily safety cap</strong> in policy code.
             </p>
           </div>
         </div>
 
         {/* Hand-off to Humans Breakdown */}
-        <div className="bg-white border border-[#d4e3f3] rounded-2xl p-6 shadow-sm">
-          <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <h2 className="text-sm font-semibold text-[#111827] uppercase tracking-wider mb-4">
             Hand-offs to Humans ({data.total_handoffs} total)
           </h2>
           <div className="space-y-2.5">
             {data.handoff_reasons?.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4 text-center">No hand-offs recorded yet.</p>
+              <p className="text-xs text-[#64748B] py-4 text-center">No hand-offs recorded yet.</p>
             ) : (
               data.handoff_reasons?.map((h, i) => (
-                <div key={i} className="flex items-center justify-between p-2.5 rounded-xl bg-[#f8fafd] border border-[#d4e3f3] text-xs">
-                  <span className="text-slate-700 font-medium">{h.reason}</span>
-                  <span className="font-mono font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                <div key={i} className="flex items-center justify-between p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                  <span className="text-[#111827] font-medium">{h.reason}</span>
+                  <span className="font-mono font-bold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
                     {h.count}
                   </span>
                 </div>
@@ -203,44 +203,46 @@ export default function AIPerformanceView({ onSelectTicket }) {
       </div>
 
       {/* Breakdown by Use Case Table */}
-      <div className="bg-white border border-[#d4e3f3] rounded-2xl p-6 shadow-sm overflow-hidden">
-        <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
+      <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+        <h2 className="text-sm font-semibold text-[#111827] uppercase tracking-wider mb-4">
           Breakdown by Use Case
         </h2>
-        <table className="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr className="border-b border-[#d4e3f3] bg-[#f1f6fc] text-[11px] font-semibold uppercase tracking-wider text-slate-600">
-              <th className="py-3 px-4">Use Case</th>
-              <th className="py-3 px-4">Total Volume</th>
-              <th className="py-3 px-4">Resolved by AI</th>
-              <th className="py-3 px-4">Pending or Human</th>
-              <th className="py-3 px-4 text-right">Avg Resolution</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#d4e3f3]">
-            {data.use_case_breakdown?.map((u, i) => (
-              <tr key={i} className="hover:bg-[#f8fafd] transition">
-                <td className="py-3 px-4 font-semibold text-slate-800 capitalize">
-                  {u.use_case.replace("_", " ")}
-                </td>
-                <td className="py-3 px-4 font-mono text-slate-700">{u.total}</td>
-                <td className="py-3 px-4 font-mono text-emerald-700 font-bold">{u.resolved_by_ai}</td>
-                <td className="py-3 px-4 font-mono text-amber-700">{u.pending_or_human}</td>
-                <td className="py-3 px-4 font-mono text-slate-500 text-right">
-                  {u.avg_seconds > 60 ? `${Math.round(u.avg_seconds / 60)}m` : `${u.avg_seconds}s`}
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                <th className="py-3 px-4">Use Case</th>
+                <th className="py-3 px-4">Total Volume</th>
+                <th className="py-3 px-4">Resolved by AI</th>
+                <th className="py-3 px-4">Pending or Human</th>
+                <th className="py-3 px-4 text-right">Avg Resolution</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-[#E2E8F0]">
+              {data.use_case_breakdown?.map((u, i) => (
+                <tr key={i} className="hover:bg-[#F8FAFC] transition">
+                  <td className="py-3 px-4 font-semibold text-[#111827] capitalize">
+                    {u.use_case.replaceAll("_", " ")}
+                  </td>
+                  <td className="py-3 px-4 font-mono text-[#111827]">{u.total}</td>
+                  <td className="py-3 px-4 font-mono text-emerald-700 font-bold">{u.resolved_by_ai}</td>
+                  <td className="py-3 px-4 font-mono text-amber-700">{u.pending_or_human}</td>
+                  <td className="py-3 px-4 font-mono text-[#64748B] text-right">
+                    {u.avg_seconds > 60 ? `${Math.round(u.avg_seconds / 60)}m` : `${u.avg_seconds}s`}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Spot-Checked Flagged Wrong Tickets */}
       {flaggedCount > 0 && (
-        <div className="bg-white border border-rose-200 rounded-2xl p-6 shadow-sm">
+        <div className="bg-white border border-rose-200 rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="flex items-center gap-2 mb-4">
             <Flag className="h-4 w-4 text-rose-500" />
-            <h2 className="text-sm font-bold text-rose-800 uppercase tracking-wider">
+            <h2 className="text-sm font-semibold text-rose-800 uppercase tracking-wider">
               Spot-Checked Decisions Flagged as Incorrect ({flaggedCount})
             </h2>
           </div>
@@ -249,16 +251,16 @@ export default function AIPerformanceView({ onSelectTicket }) {
               <div
                 key={t.id}
                 onClick={() => onSelectTicket(t.id)}
-                className="p-3.5 rounded-xl bg-[#f8fafd] border border-[#d4e3f3] flex items-center justify-between hover:border-blue-300 hover:bg-blue-50/50 cursor-pointer transition shadow-sm"
+                className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between hover:border-[#635BFF] cursor-pointer transition"
               >
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-blue-700 text-xs">Ticket #{t.id}</span>
-                    <span className="text-xs text-slate-800 font-semibold">{t.customer_email}</span>
+                    <span className="font-mono font-bold text-[#635BFF] text-xs">Ticket #{t.id}</span>
+                    <span className="text-xs text-[#111827] font-semibold">{t.customer_email}</span>
                   </div>
                   <p className="text-xs text-rose-600 mt-1">Reason: "{t.flag_reason || "Flagged in review"}"</p>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-slate-400">
+                <div className="flex items-center gap-2 text-xs text-[#64748B]">
                   <span>Inspect</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </div>

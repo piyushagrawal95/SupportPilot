@@ -137,14 +137,14 @@ export default function UsersView() {
         <div className="flex items-center gap-2">
           <button
             onClick={() => loadData(search)}
-            className="p-2 rounded-xl bg-white border border-[#d4e3f3] text-slate-600 hover:text-slate-900 hover:bg-blue-50 transition shadow-sm"
+            className="p-2 rounded-xl bg-white border border-[#E2E8F0] text-slate-600 hover:text-slate-900 hover:bg-blue-50 transition shadow-sm"
             title="Refresh"
           >
             <RefreshCw className="h-4 w-4" />
           </button>
           <button
             onClick={() => setAddModalOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 font-semibold text-white text-xs flex items-center gap-1.5 transition shadow-sm"
+            className="px-3.5 py-2 rounded-xl bg-gradient-to-r bg-[#635BFF] hover:bg-[#5248F5] font-semibold text-white text-xs flex items-center gap-1.5 transition shadow-sm"
           >
             <Plus className="h-4 w-4" />
             <span>Add Staff Member</span>
@@ -169,8 +169,8 @@ export default function UsersView() {
 
       {/* Pending Role Upgrade Requests Alert */}
       {data.role_requests && data.role_requests.length > 0 && (
-        <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-4 shadow-sm space-y-3">
-          <div className="flex items-center gap-2 text-amber-800 font-bold text-xs uppercase tracking-wider">
+        <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center gap-2 text-amber-800 font-semibold text-xs uppercase tracking-wider">
             <AlertCircle className="h-4 w-4 text-amber-600" />
             <span>Pending Staff Role Upgrade Requests ({data.role_requests.length})</span>
           </div>
@@ -178,35 +178,37 @@ export default function UsersView() {
             {data.role_requests.map((req) => (
               <div
                 key={req.id}
-                className="p-3.5 rounded-xl bg-white border border-amber-200 flex flex-col justify-between gap-3 shadow-sm"
+                className="p-3.5 rounded-xl bg-white border border-amber-200 flex flex-col justify-between gap-3"
               >
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-bold text-slate-800">{req.staff_name}</span>
-                    <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                    <span className="text-xs font-semibold text-[#111827]">{req.staff_name}</span>
+                    <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-slate-100 text-[#64748B] border border-[#E2E8F0]">
                       Current: {req.current_role}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-500 font-mono mb-2">{req.staff_email}</div>
+                  <div className="text-[11px] text-[#64748B] font-mono mb-2">{req.staff_email}</div>
                   <div className="text-xs text-amber-900 bg-amber-50 p-2.5 rounded-lg border border-amber-200/80">
-                    <span className="font-semibold text-slate-800">Requested Role:</span>{" "}
-                    <span className="uppercase font-bold text-amber-700">{req.requested_role}</span>
-                    {req.reason && <p className="text-[11px] text-slate-600 mt-1 italic">"{req.reason}"</p>}
+                    <span className="font-semibold text-[#111827]">Requested Role:</span>{" "}
+                    <span className="uppercase font-bold text-amber-800">{req.requested_role}</span>
+                    {req.reason && <p className="text-[11px] text-[#64748B] mt-1 italic">"{req.reason}"</p>}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 justify-end pt-1">
                   <button
+                    type="button"
                     disabled={busyAction === `role-${req.id}`}
                     onClick={() => handleDecideRole(req.id, "rejected")}
-                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 transition disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-xs font-semibold text-[#111827] transition disabled:opacity-50 cursor-pointer"
                   >
                     Decline
                   </button>
                   <button
+                    type="button"
                     disabled={busyAction === `role-${req.id}`}
                     onClick={() => handleDecideRole(req.id, "approved")}
-                    className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-xs font-bold text-white transition shadow-sm disabled:opacity-50"
+                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition disabled:opacity-50 cursor-pointer"
                   >
                     Approve Upgrade
                   </button>
@@ -218,24 +220,26 @@ export default function UsersView() {
       )}
 
       {/* Tabs */}
-      <div className="flex bg-slate-200/70 p-1 rounded-xl border border-[#d4e3f3] max-w-md text-xs font-semibold">
+      <div className="flex bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] max-w-md text-xs font-semibold">
         <button
+          type="button"
           onClick={() => setActiveTab("staff")}
-          className={`flex-1 py-1.5 rounded-lg transition text-center flex items-center justify-center gap-2 ${
+          className={`flex-1 py-1.5 rounded-lg transition text-center flex items-center justify-center gap-2 cursor-pointer ${
             activeTab === "staff"
-              ? "bg-white text-blue-700 shadow-sm font-bold"
-              : "text-slate-600 hover:text-slate-900"
+              ? "bg-white text-[#635BFF] shadow-xs"
+              : "text-[#64748B] hover:text-[#111827]"
           }`}
         >
           <Shield className="h-3.5 w-3.5" />
           <span>Staff Team ({data.staff?.length || 0})</span>
         </button>
         <button
+          type="button"
           onClick={() => setActiveTab("customers")}
-          className={`flex-1 py-1.5 rounded-lg transition text-center flex items-center justify-center gap-2 ${
+          className={`flex-1 py-1.5 rounded-lg transition text-center flex items-center justify-center gap-2 cursor-pointer ${
             activeTab === "customers"
-              ? "bg-white text-blue-700 shadow-sm font-bold"
-              : "text-slate-600 hover:text-slate-900"
+              ? "bg-white text-[#635BFF] shadow-xs"
+              : "text-[#64748B] hover:text-[#111827]"
           }`}
         >
           <Headphones className="h-3.5 w-3.5" />
@@ -245,185 +249,186 @@ export default function UsersView() {
 
       {/* Content based on Active Tab */}
       {activeTab === "staff" ? (
-        /* Staff Team Table */
-        <div className="bg-white border border-[#d4e3f3] rounded-2xl shadow-sm overflow-hidden">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-[#d4e3f3] bg-[#f1f6fc] text-slate-600 uppercase text-[10px]">
-                <th className="py-3 px-4">Staff Member</th>
-                <th className="py-3 px-4">Assigned Role</th>
-                <th className="py-3 px-4">Availability</th>
-                <th className="py-3 px-4">Last Seen</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#d4e3f3]">
-              {data.staff?.map((m) => (
-                <tr key={m.id} className="hover:bg-[#f8fafd] transition">
-                  <td className="py-3 px-4">
-                    <div className="font-semibold text-slate-800">{m.name}</div>
-                    <div className="text-[11px] text-slate-500 font-mono">{m.email}</div>
-                  </td>
-                  <td className="py-3 px-4">
-                    {user?.id === m.id ? (
-                      <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold uppercase text-[10px] border border-blue-200">
-                        {m.role} (You)
-                      </span>
-                    ) : (
-                      <select
-                        value={m.role}
-                        disabled={busyAction === `change-${m.id}`}
-                        onChange={(e) => handleRoleChange(m.id, e.target.value)}
-                        className="bg-white border border-[#d4e3f3] rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500 capitalize shadow-sm"
-                      >
-                        <option value="agent">Agent (Support)</option>
-                        <option value="approver">Approver (Finance)</option>
-                        <option value="admin">Admin (Manager)</option>
-                        <option value="viewer">Viewer (Compliance)</option>
-                      </select>
-                    )}
-                  </td>
-                  <td className="py-3 px-4">
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
-                        m.availability === "available"
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                          : "bg-slate-100 text-slate-500 border border-slate-200"
-                      }`}
-                    >
-                      {m.availability}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
-                    {m.last_seen_at ? new Date(m.last_seen_at).toLocaleTimeString() : "Never"}
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    {user?.id !== m.id && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteStaff(m.id, m.name)}
-                        disabled={busyAction === `del-${m.id}`}
-                        className="p-1.5 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition inline-flex items-center gap-1"
-                        title="Remove member"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span className="text-[11px]">Remove</span>
-                      </button>
-                    )}
-                  </td>
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] uppercase text-[10px]">
+                  <th className="py-3 px-4">Staff Member</th>
+                  <th className="py-3 px-4">Assigned Role</th>
+                  <th className="py-3 px-4">Availability</th>
+                  <th className="py-3 px-4">Last Seen</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {data.staff?.map((m) => (
+                  <tr key={m.id} className="hover:bg-[#F8FAFC] transition">
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-[#111827]">{m.name}</div>
+                      <div className="text-[11px] text-[#64748B] font-mono">{m.email}</div>
+                    </td>
+                    <td className="py-3 px-4">
+                      {user?.id === m.id ? (
+                        <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-[#635BFF] font-semibold uppercase text-[10px] border border-indigo-200">
+                          {m.role} (You)
+                        </span>
+                      ) : (
+                        <select
+                          value={m.role}
+                          disabled={busyAction === `change-${m.id}`}
+                          onChange={(e) => handleRoleChange(m.id, e.target.value)}
+                          className="bg-white border border-[#E2E8F0] rounded-xl px-2.5 py-1 text-xs font-semibold text-[#111827] focus:outline-none focus:border-[#635BFF] capitalize"
+                        >
+                          <option value="agent">Agent (Support)</option>
+                          <option value="approver">Approver (Finance)</option>
+                          <option value="admin">Admin (Manager)</option>
+                          <option value="viewer">Viewer (Compliance)</option>
+                        </select>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      <span
+                        className={`text-[10px] px-2.5 py-0.5 rounded-full font-semibold uppercase border ${
+                          m.availability === "available"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-slate-100 text-[#64748B] border-[#E2E8F0]"
+                        }`}
+                      >
+                        {m.availability}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-[#64748B] font-mono text-[11px]">
+                      {m.last_seen_at ? new Date(m.last_seen_at).toLocaleTimeString() : "Never"}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      {user?.id !== m.id && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteStaff(m.id, m.name)}
+                          disabled={busyAction === `del-${m.id}`}
+                          className="p-1.5 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition inline-flex items-center gap-1 cursor-pointer"
+                          title="Remove member"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span className="text-[11px]">Remove</span>
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : (
-        /* CloudNotes Customers Table */
         <div className="space-y-4">
-          {/* Customer Search Bar */}
           <form onSubmit={handleSearchSubmit} className="flex gap-2 max-w-md">
             <div className="relative flex-1">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search customers by email or stripe ID…"
-                className="w-full bg-white border border-[#d4e3f3] rounded-xl pl-9 pr-3.5 py-2 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 shadow-sm"
+                className="w-full bg-white border border-[#E2E8F0] rounded-xl pl-9 pr-3.5 py-2 text-xs text-[#111827] placeholder-[#64748B] focus:outline-none focus:border-[#635BFF]"
               />
             </div>
             <button
               type="submit"
-              className="px-4 py-2 bg-white hover:bg-blue-50 border border-[#d4e3f3] text-slate-700 rounded-xl text-xs font-semibold shadow-sm transition"
+              className="px-4 py-2 bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#111827] rounded-xl text-xs font-semibold transition cursor-pointer"
             >
               Search
             </button>
           </form>
 
-          <div className="bg-white border border-[#d4e3f3] rounded-2xl shadow-sm overflow-hidden">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[#d4e3f3] bg-[#f1f6fc] text-slate-600 uppercase text-[10px]">
-                  <th className="py-3 px-4">Customer Email</th>
-                  <th className="py-3 px-4">Stripe Customer ID</th>
-                  <th className="py-3 px-4">Registered Date</th>
-                  <th className="py-3 px-4 text-center">Support Tickets</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#d4e3f3] font-mono">
-                {data.customers?.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="py-8 text-center text-slate-400 font-sans">
-                      No customer accounts found matching your search.
-                    </td>
+          <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] uppercase text-[10px]">
+                    <th className="py-3 px-4">Customer Email</th>
+                    <th className="py-3 px-4">Stripe Customer ID</th>
+                    <th className="py-3 px-4">Registered Date</th>
+                    <th className="py-3 px-4 text-center">Support Tickets</th>
                   </tr>
-                ) : (
-                  data.customers?.map((c) => (
-                    <tr key={c.id} className="hover:bg-[#f8fafd] transition">
-                      <td className="py-3 px-4 text-slate-800 font-sans font-semibold">{c.email}</td>
-                      <td className="py-3 px-4 text-slate-600">
-                        {c.stripe_customer_id ? (
-                          <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[11px]">
-                            {c.stripe_customer_id}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">None</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-slate-500 text-[11px]">
-                        {new Date(c.created_at).toLocaleDateString()}
-                      </td>
-                      <td className="py-3 px-4 text-center font-bold text-blue-600">
-                        {c.ticket_count || 0}
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0] font-mono">
+                  {data.customers?.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-[#64748B] font-sans">
+                        No customer accounts found matching your search.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    data.customers?.map((c) => (
+                      <tr key={c.id} className="hover:bg-[#F8FAFC] transition">
+                        <td className="py-3 px-4 text-[#111827] font-sans font-semibold">{c.email}</td>
+                        <td className="py-3 px-4 text-[#64748B]">
+                          {c.stripe_customer_id ? (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px]">
+                              {c.stripe_customer_id}
+                            </span>
+                          ) : (
+                            <span className="text-[#64748B]">None</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-[#64748B] text-[11px]">
+                          {new Date(c.created_at).toLocaleDateString()}
+                        </td>
+                        <td className="py-3 px-4 text-center font-bold text-[#635BFF]">
+                          {c.ticket_count || 0}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Add Staff Modal - Portaled to document.body */}
+      {/* Add Staff Modal */}
       {addModalOpen &&
         createPortal(
-          <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white border border-[#d4e3f3] rounded-2xl max-w-md w-full p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
-              <h3 className="text-base font-bold text-slate-900 mb-1">Add Staff Member</h3>
-              <p className="text-xs text-slate-500 mb-4">
+          <div className="fixed inset-0 z-[9999] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-6 shadow-2xl text-[#111827]">
+              <h3 className="text-base font-bold text-[#111827] mb-1">Add Staff Member</h3>
+              <p className="text-xs text-[#64748B] mb-4">
                 Create a new operational staff user with assigned role and credentials.
               </p>
               <form onSubmit={handleAddStaffSubmit} className="space-y-4 text-xs">
                 <div>
-                  <label className="block text-slate-700 font-medium mb-1">Full Name</label>
+                  <label className="block text-[#111827] font-medium mb-1">Full Name</label>
                   <input
                     type="text"
                     required
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     placeholder="e.g. Priya Patel"
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 focus:bg-white"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-medium mb-1">Work Email</label>
+                  <label className="block text-[#111827] font-medium mb-1">Work Email</label>
                   <input
                     type="email"
                     required
                     value={newEmail}
                     onChange={(e) => setNewEmail(e.target.value)}
                     placeholder="priya@company.com"
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 focus:bg-white"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-medium mb-1">Assign Role</label>
+                  <label className="block text-[#111827] font-medium mb-1">Assign Role</label>
                   <select
                     value={newRole}
                     onChange={(e) => setNewRole(e.target.value)}
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 focus:bg-white capitalize"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white capitalize"
                   >
                     <option value="agent">Support Agent (Live chats & tickets)</option>
                     <option value="approver">Finance Approver (Refunds & cancellations)</option>
@@ -433,14 +438,14 @@ export default function UsersView() {
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-medium mb-1">Initial Password</label>
+                  <label className="block text-[#111827] font-medium mb-1">Initial Password</label>
                   <PasswordInput
                     required
                     minLength={8}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 focus:bg-white"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
                   />
                   <PasswordChecklist password={newPassword} />
                 </div>
@@ -449,13 +454,13 @@ export default function UsersView() {
                   <button
                     type="button"
                     onClick={() => setAddModalOpen(false)}
-                    className="px-4 py-2 rounded-xl text-slate-500 hover:text-slate-800"
+                    className="px-4 py-2 rounded-xl text-[#64748B] hover:text-[#111827] cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-xl font-bold text-white shadow-sm"
+                    className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white cursor-pointer"
                   >
                     Create Staff Account
                   </button>

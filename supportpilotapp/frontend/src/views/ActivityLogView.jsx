@@ -47,37 +47,41 @@ export default function ActivityLogView({ onSelectTicket }) {
   };
 
   return (
-    <div className="p-8 space-y-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 space-y-5 max-w-[1440px] mx-auto text-[#111827]">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
-            <ScrollText className="h-5 w-5 text-blue-600" />
+          <h1 className="text-xl font-bold text-[#111827] tracking-tight flex items-center gap-2.5">
+            <span className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-[#635BFF]">
+              <ScrollText className="h-4.5 w-4.5" />
+            </span>
             <span>Activity & Audit Log</span>
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Immutable log of every refund, cancellation, and customer email dispatched.
+          <p className="text-xs text-[#64748B] mt-1">
+            Immutable audit trail of every refund, subscription update, and customer email dispatched.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex bg-slate-200/70 border border-[#d4e3f3] rounded-xl p-1 text-xs">
+          <div className="flex bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-1 text-xs">
             <button
+              type="button"
               onClick={() => setTab("actions")}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+              className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
                 tab === "actions"
-                  ? "bg-white text-blue-700 shadow-sm font-bold"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-[#635BFF] shadow-xs"
+                  : "text-[#64748B] hover:text-[#111827]"
               }`}
             >
               Financial Actions ({data.actions.length})
             </button>
             <button
+              type="button"
               onClick={() => setTab("emails")}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+              className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
                 tab === "emails"
-                  ? "bg-white text-blue-700 shadow-sm font-bold"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-[#635BFF] shadow-xs"
+                  : "text-[#64748B] hover:text-[#111827]"
               }`}
             >
               Email Outbox ({data.emails.length})
@@ -85,24 +89,25 @@ export default function ActivityLogView({ onSelectTicket }) {
           </div>
 
           <button
+            type="button"
             onClick={fetchActivity}
             title="Refresh"
-            className="p-2 rounded-xl border border-[#d4e3f3] bg-white text-slate-600 hover:text-slate-900 hover:bg-blue-50 shadow-sm transition"
+            className="p-2 rounded-xl border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#111827] hover:bg-slate-50 shadow-xs transition cursor-pointer"
           >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-blue-600" : ""}`} />
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-[#635BFF]" : ""}`} />
           </button>
         </div>
       </div>
 
       {/* Filter Row */}
       {tab === "actions" && (
-        <div className="flex items-center gap-3 overflow-x-auto pb-2 border-b border-[#d4e3f3] text-xs">
+        <div className="flex items-center gap-3 overflow-x-auto pb-2 border-b border-[#E2E8F0] text-xs">
           <div className="flex items-center gap-2">
             <span className="text-slate-600 font-medium">Executed By:</span>
             <select
               value={executedByFilter}
               onChange={(e) => setExecutedByFilter(e.target.value)}
-              className="bg-white border border-[#d4e3f3] rounded-xl px-3 py-1.5 text-slate-700 focus:outline-none focus:border-blue-500 shadow-sm"
+              className="bg-white border border-[#E2E8F0] rounded-xl px-3 py-1.5 text-slate-700 focus:outline-none focus:border-blue-500 shadow-sm"
             >
               <option value="all">All Actors</option>
               <option value="ai_auto">AI on its own</option>
@@ -116,7 +121,7 @@ export default function ActivityLogView({ onSelectTicket }) {
             <select
               value={actionTypeFilter}
               onChange={(e) => setActionTypeFilter(e.target.value)}
-              className="bg-white border border-[#d4e3f3] rounded-xl px-3 py-1.5 text-slate-700 focus:outline-none focus:border-blue-500 shadow-sm"
+              className="bg-white border border-[#E2E8F0] rounded-xl px-3 py-1.5 text-slate-700 focus:outline-none focus:border-blue-500 shadow-sm"
             >
               <option value="all">All Actions</option>
               <option value="refund">Refunds</option>
@@ -128,11 +133,11 @@ export default function ActivityLogView({ onSelectTicket }) {
       )}
 
       {/* Table Section */}
-      <div className="bg-white border border-[#d4e3f3] rounded-2xl shadow-sm overflow-hidden">
+      <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden">
         {tab === "actions" ? (
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-[#d4e3f3] bg-[#f1f6fc] text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+              <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-slate-600">
                 <th className="py-3.5 px-4 w-16">ID</th>
                 <th className="py-3.5 px-4">Action</th>
                 <th className="py-3.5 px-4">Ticket / Customer</th>
@@ -142,7 +147,7 @@ export default function ActivityLogView({ onSelectTicket }) {
                 <th className="py-3.5 px-4 text-right">Timestamp</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#d4e3f3]">
+            <tbody className="divide-y divide-[#E2E8F0]">
               {loading ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
@@ -161,7 +166,7 @@ export default function ActivityLogView({ onSelectTicket }) {
                   const ExecIcon = exec.icon;
 
                   return (
-                    <tr key={a.id} className="hover:bg-[#f8fafd] transition">
+                    <tr key={a.id} className="hover:bg-[#F8FAFC] transition">
                       <td className="py-3.5 px-4 font-mono font-bold text-slate-400">
                         #{a.id}
                       </td>
@@ -205,7 +210,7 @@ export default function ActivityLogView({ onSelectTicket }) {
                           <p className="font-mono text-[10px] text-slate-500 mt-0.5">{a.stripe_ref}</p>
                         )}
                       </td>
-                      <td className="py-3.5 px-4 text-right font-mono text-slate-500 text-[11px]">
+                      <td className="py-3.5 px-4 text-right font-mono text-[#64748B] text-[11px]">
                         {new Date(a.created_at).toLocaleString([], {
                           month: "short",
                           day: "numeric",
@@ -222,7 +227,7 @@ export default function ActivityLogView({ onSelectTicket }) {
         ) : (
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-[#d4e3f3] bg-[#f1f6fc] text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+              <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
                 <th className="py-3.5 px-4 w-16">ID</th>
                 <th className="py-3.5 px-4">Recipient</th>
                 <th className="py-3.5 px-4">Subject</th>
@@ -231,32 +236,32 @@ export default function ActivityLogView({ onSelectTicket }) {
                 <th className="py-3.5 px-4 text-right">Timestamp</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#d4e3f3]">
+            <tbody className="divide-y divide-[#E2E8F0]">
               {data.emails.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-400">
+                  <td colSpan={6} className="py-12 text-center text-[#64748B]">
                     No emails logged in outbox.
                   </td>
                 </tr>
               ) : (
                 data.emails.map((e) => (
-                  <tr key={e.id} className="hover:bg-[#f8fafd] transition">
-                    <td className="py-3.5 px-4 font-mono font-bold text-slate-400">#{e.id}</td>
-                    <td className="py-3.5 px-4 font-mono text-slate-700">{e.to_email}</td>
-                    <td className="py-3.5 px-4 font-medium text-slate-800">{e.subject}</td>
-                    <td className="py-3.5 px-4 uppercase font-mono text-slate-500 text-[10px]">{e.provider}</td>
+                  <tr key={e.id} className="hover:bg-[#F8FAFC] transition">
+                    <td className="py-3.5 px-4 font-mono font-semibold text-[#64748B]">#{e.id}</td>
+                    <td className="py-3.5 px-4 font-mono text-[#111827]">{e.to_email}</td>
+                    <td className="py-3.5 px-4 font-medium text-[#111827]">{e.subject}</td>
+                    <td className="py-3.5 px-4 uppercase font-mono text-[#64748B] text-[10px]">{e.provider}</td>
                     <td className="py-3.5 px-4">
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded font-mono ${
+                        className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full font-mono border ${
                           e.status === "sent"
-                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "bg-rose-50 text-rose-700 border border-rose-200"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-rose-50 text-rose-700 border-rose-200"
                         }`}
                       >
                         {e.status}
                       </span>
                     </td>
-                    <td className="py-3.5 px-4 text-right font-mono text-slate-500 text-[11px]">
+                    <td className="py-3.5 px-4 text-right font-mono text-[#64748B] text-[11px]">
                       {new Date(e.created_at).toLocaleString([], {
                         month: "short",
                         day: "numeric",

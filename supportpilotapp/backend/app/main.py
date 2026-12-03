@@ -58,6 +58,20 @@ async def lifespan(app: FastAPI):
             "alter table approvals add constraint approvals_status_check "
             "check (status in ('pending', 'approved', 'rejected', 'expired', 'cancelled', 'failed', 'stale'));"
         )
+        conn.execute("""
+            create table if not exists chat_requests (
+                user_id text not null,
+                request_id text not null,
+                ticket_id bigint references tickets(id) on delete set null,
+                reply_message_id bigint,
+                status text not null default 'in_progress',
+                created_at timestamptz not null default now(),
+                updated_at timestamptz not null default now(),
+                primary key (user_id, request_id)
+            );
+        """)
+        conn.execute("alter table stripe_events add column if not exists status text not null default 'pending';")
+        conn.execute("alter table stripe_events add column if not exists last_error text;")
     sched_task = start_background_scheduler(pool)
     yield
     stop_background_scheduler(sched_task)

@@ -32,7 +32,11 @@ def needs_approval(amount_cents: int, ticket_id: int, is_duplicate: bool) -> str
             f"Your ticket number is #{ticket_id}. You'll get an update here and by email, "
             "usually within a few hours.")
 
-def cancellation_needs_approval(amount_cents: int, ticket_id: int) -> str:
+def cancellation_needs_approval(amount_cents: int, ticket_id: int, mode: str | None = None) -> str:
+    if mode == "reactivate":
+        return (f"Your request to remove the scheduled cancellation and keep your subscription active "
+                f"requires approval from our team. Your ticket number is #{ticket_id}. "
+                "You'll get an update here and by email, usually within a few hours.")
     if amount_cents > 0:
         return (f"Your request to cancel immediately with a prorated refund of {money(amount_cents)} "
                 f"requires approval from our team. Your ticket number is #{ticket_id}. "
@@ -112,6 +116,105 @@ def cancellation_reply_from_state(
         "needs_human",
         None,
         "no cancelable subscription confirmed in Stripe",
+    )
+
+
+def reactivation_confirm_prompt(sub_state: dict | None, ticket_id: int | None = None) -> tuple[str, str, str | None, str | None]:
+    """Builds the pre-confirmation prompt strictly from live Stripe subscription state (without mutating Stripe)."""
+    st = (sub_state or {}).get("status")
+    cap_end = bool((sub_state or {}).get("cancel_at_period_end", False))
+
+    if st in ("active", "trialing", "past_due") and cap_end:
+        date_str = format_utc_date((sub_state or {}).get("period_end_ts"))
+        on_date = f" on {date_str}" if date_str else " at the end of your current billing period"
+        text = (
+            f"Your CloudNotes Pro subscription is currently scheduled to cancel{on_date}. "
+            f"If you'd like to keep your subscription active, it will continue uninterrupted and renew at $20.00/month{on_date}. "
+            "Please confirm if you'd like me to remove the scheduled cancellation."
+        )
+        return text, "open", None, None
+
+    if st in ("active", "trialing", "past_due"):
+        date_str = format_utc_date((sub_state or {}).get("period_end_ts"))
+        renew_note = f" (next renewal on {date_str})" if date_str else ""
+        return (
+            f"Your subscription is already active{renew_note} and is not scheduled to cancel, so no changes are needed.",
+            "resolved_by_ai",
+            "ai",
+            None,
+        )
+
+    if st == "canceled":
+        date_str = format_utc_date((sub_state or {}).get("canceled_at_ts"))
+        date_note = f" on {date_str}" if date_str else ""
+        return (
+            f"Your subscription is already canceled{date_note}, so a scheduled cancellation cannot be removed. "
+            "Please start a new subscription from your billing settings if you'd like to resubscribe.",
+            "resolved_by_ai",
+            "ai",
+            None,
+        )
+
+    target = f"ticket #{ticket_id}" if ticket_id is not None else "this"
+    return (
+        f"I couldn't find an active subscription on your account, so I've handed {target} over to our support team to check your billing directly.",
+        "needs_human",
+        None,
+        "no subscription confirmed in Stripe",
+    )
+
+
+def reactivation_reply_from_state(
+    sub_state: dict | None,
+    *,
+    just_executed: bool = True,
+    approved_by_team: bool = False,
+    ticket_id: int | None = None,
+) -> tuple[str, str, str | None, str | None]:
+    """Builds the reactivation reply strictly from verified Stripe subscription state.
+    Never claims success unless Stripe confirms cancel_at_period_end is False and subscription is active."""
+    st = (sub_state or {}).get("status")
+    cap_end = bool((sub_state or {}).get("cancel_at_period_end", False))
+
+    if st in ("active", "trialing", "past_due") and not cap_end:
+        date_str = format_utc_date((sub_state or {}).get("period_end_ts"))
+        renew_note = f" Your next billing cycle will continue on {date_str} at $20.00/month." if date_str else ""
+        if just_executed:
+            prefix = (
+                "Your request has been approved by our team, the scheduled cancellation has been removed, and your CloudNotes Pro subscription remains active."
+                if approved_by_team
+                else "The scheduled cancellation has been removed, and your CloudNotes Pro subscription remains active."
+            )
+            return (
+                f"{prefix}{renew_note}",
+                "resolved_by_ai",
+                ("ai_after_approval" if approved_by_team else "ai"),
+                None,
+            )
+        return (
+            f"Your subscription is already active and is not scheduled to cancel.{renew_note}",
+            "resolved_by_ai",
+            ("ai_after_approval" if approved_by_team else "ai"),
+            None,
+        )
+
+    if st == "canceled":
+        date_str = format_utc_date((sub_state or {}).get("canceled_at_ts"))
+        date_note = f" on {date_str}" if date_str else ""
+        return (
+            f"Your subscription is already canceled{date_note} in Stripe and cannot be reactivated by removing a scheduled cancellation. "
+            "Please start a new subscription from your billing settings if you'd like to resubscribe.",
+            "resolved_by_ai",
+            ("ai_after_approval" if approved_by_team else "ai"),
+            None,
+        )
+
+    target = f"ticket #{ticket_id}" if ticket_id is not None else "this"
+    return (
+        f"I couldn't confirm removal of the scheduled cancellation in Stripe, so I've handed {target} over to our support team to assist you.",
+        "needs_human",
+        None,
+        "stripe did not confirm removal of scheduled cancellation",
     )
 
 #Policy ne mana kia

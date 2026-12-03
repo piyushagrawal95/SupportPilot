@@ -3,6 +3,7 @@ import json
 import logging
 import threading
 import time
+import uuid
 from collections import defaultdict
 
 import httpx
@@ -27,6 +28,7 @@ _last_cleanup_ts = 0.0
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     ticket_id: int | None = Field(default=None, gt=0)
+    request_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 def _sse(event: dict) -> bytes:
@@ -89,11 +91,14 @@ async def send_message(body: ChatIn, user=Depends(current_user)):
     _check_rate_limit(str(user["id"]))
 
     # user_id aur user_email sirf login token se aaye hain, body se kabhi nahi
+    # Stable request_id ensures retries to SupportPilot never create duplicate tickets/messages
+    req_id = body.request_id or str(uuid.uuid4())
     payload = {
         "user_id": user["id"],
         "user_email": user.get("email"),
         "message": body.message,
         "ticket_id": body.ticket_id,
+        "request_id": req_id,
     }
     target_url = f"{settings.supportpilot_url.rstrip('/')}/chat/message"
 

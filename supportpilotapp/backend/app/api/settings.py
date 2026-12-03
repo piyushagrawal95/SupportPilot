@@ -39,7 +39,7 @@ class TeamMemberUpdateIn(BaseModel):
     password: str | None = None
 
 @router.get("")
-def get_settings(_: dict = Depends(get_current_staff)):
+def get_settings(_: dict = Depends(require_roles(["admin"]))):
     with pool.connection() as conn:
         s = conn.execute("select * from settings where id = 1").fetchone()
         team = conn.execute(

@@ -82,12 +82,12 @@ export default function ApprovalsView({ onSelectTicket }) {
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex bg-white border border-[#d4e3f3] rounded-xl p-1 text-xs shadow-sm">
+          <div className="flex bg-white border border-[#E2E8F0] rounded-xl p-1 text-xs shadow-sm">
             <button
               onClick={() => setStatusFilter("pending")}
               className={`px-3 py-1.5 rounded-lg font-semibold transition ${
                 statusFilter === "pending"
-                  ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm"
+                  ? "bg-[#635BFF] text-white shadow-sm"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
@@ -97,7 +97,7 @@ export default function ApprovalsView({ onSelectTicket }) {
               onClick={() => setStatusFilter("all")}
               className={`px-3 py-1.5 rounded-lg font-semibold transition ${
                 statusFilter === "all"
-                  ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm"
+                  ? "bg-[#635BFF] text-white shadow-sm"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
@@ -108,7 +108,7 @@ export default function ApprovalsView({ onSelectTicket }) {
           <button
             onClick={fetchApprovals}
             title="Refresh"
-            className="p-2 rounded-xl border border-[#d4e3f3] bg-white text-slate-600 hover:text-slate-900 hover:bg-blue-50 shadow-sm transition"
+            className="p-2 rounded-xl border border-[#E2E8F0] bg-white text-slate-600 hover:text-slate-900 hover:bg-blue-50 shadow-sm transition"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-blue-600" : ""}`} />
           </button>
@@ -130,7 +130,7 @@ export default function ApprovalsView({ onSelectTicket }) {
             <span>Loading approval queue…</span>
           </div>
         ) : approvals.length === 0 ? (
-          <div className="col-span-full py-16 text-center text-slate-500 bg-white rounded-2xl border border-[#d4e3f3] p-8 space-y-2 shadow-sm">
+          <div className="col-span-full py-16 text-center text-slate-500 bg-white rounded-2xl border border-[#E2E8F0] p-8 space-y-2 shadow-sm">
             <CheckCircle2 className="h-10 w-10 text-emerald-500 mx-auto" />
             <p className="text-sm font-semibold text-slate-900">No pending approvals</p>
             <p className="text-xs text-slate-500">
@@ -145,7 +145,7 @@ export default function ApprovalsView({ onSelectTicket }) {
             return (
               <div
                 key={ap.id}
-                className="bg-white border border-[#d4e3f3] rounded-2xl p-5 shadow-sm flex flex-col justify-between space-y-3.5 hover:border-blue-300 transition"
+                className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-sm flex flex-col justify-between space-y-3.5 hover:border-blue-300 transition"
               >
                 <div>
                   <div className="flex items-center justify-between mb-2">
@@ -165,20 +165,22 @@ export default function ApprovalsView({ onSelectTicket }) {
                     </span>
                   </div>
 
-                  <div className="bg-[#f8fafd] rounded-xl p-3 border border-[#d4e3f3] space-y-1.5 mb-3">
+                  <div className="bg-[#F8FAFC] rounded-xl p-3 border border-[#E2E8F0] space-y-1.5 mb-3">
                     <div className="flex justify-between items-baseline">
-                      <span className="text-xs text-slate-600 font-medium capitalize">
-                        {ap.action_type.replace("_", " ")}
+                      <span className="text-xs text-[#64748B] font-medium capitalize">
+                        {ap.action_type === "cancel_subscription" && ap.payload?.mode === "reactivate"
+                          ? "Reactivate Subscription"
+                          : ap.action_type.replaceAll("_", " ")}
                       </span>
-                      <span className="text-lg font-black text-amber-600 font-mono">
+                      <span className="text-base font-bold text-[#111827] font-mono">
                         {amountFormatted}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 font-mono truncate">
-                      Customer: <strong className="text-slate-800">{ap.customer_email || ap.customer_ref}</strong>
+                    <p className="text-[11px] text-[#64748B] font-mono truncate">
+                      Customer: <strong className="text-[#111827]">{ap.customer_email || ap.customer_ref}</strong>
                     </p>
                     {ap.stripe_charge_id && (
-                      <p className="text-[10px] text-slate-400 font-mono">
+                      <p className="text-[10px] text-[#64748B] font-mono">
                         Charge ID: {ap.stripe_charge_id}
                       </p>
                     )}
@@ -188,21 +190,21 @@ export default function ApprovalsView({ onSelectTicket }) {
                   <div className="space-y-1.5 text-xs">
                     <div className="flex items-center gap-1.5 text-emerald-700 font-semibold text-[11px]">
                       <Sparkles className="h-3 w-3" />
-                      <span>AI Suggestion:</span>
+                      <span>AI Recommendation</span>
                     </div>
-                    <p className="text-slate-700 bg-[#f0f6fc] p-2.5 rounded-lg border border-blue-100 text-[11px] leading-relaxed">
-                      {ap.ai_suggestion || "Refund requested by policy rule."}
+                    <p className="text-[#111827] bg-indigo-50/50 p-2.5 rounded-xl border border-indigo-100 text-[11px] leading-relaxed">
+                      {ap.ai_suggestion || "Action requested by SupportPilot policy rule."}
                     </p>
 
                     {ap.evidence?.rule && (
-                      <p className="text-[10px] text-slate-500 font-mono">
-                        Rule: <strong className="text-blue-700">{ap.evidence.rule}</strong>
+                      <p className="text-[10px] text-[#64748B] font-mono">
+                        Rule: <strong className="text-[#635BFF]">{ap.evidence.rule}</strong>
                       </p>
                     )}
 
                     {ap.decided_by_name && (
-                      <p className="text-[10px] text-slate-500 pt-1 border-t border-[#d4e3f3]">
-                        Decided by: <strong className="text-slate-800">{ap.decided_by_name}</strong>
+                      <p className="text-[10px] text-[#64748B] pt-1.5 border-t border-[#E2E8F0]">
+                        Decided by: <strong className="text-[#111827]">{ap.decided_by_name}</strong>
                         {ap.decision_reason && ` ("${ap.decision_reason}")`}
                       </p>
                     )}
@@ -210,10 +212,11 @@ export default function ApprovalsView({ onSelectTicket }) {
                 </div>
 
                 {/* Footer Controls */}
-                <div className="pt-3 border-t border-[#edf4fb] flex items-center justify-between gap-2">
+                <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between gap-2">
                   <button
+                    type="button"
                     onClick={() => onSelectTicket(ap.ticket_id)}
-                    className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+                    className="text-xs text-[#635BFF] hover:text-[#5248F5] font-semibold cursor-pointer"
                   >
                     View Ticket #{ap.ticket_id}
                   </button>
@@ -221,14 +224,16 @@ export default function ApprovalsView({ onSelectTicket }) {
                   {isPending && isApprover && (
                     <div className="flex items-center gap-1.5">
                       <button
+                        type="button"
                         onClick={() => openDecisionModal(ap, "rejected")}
-                        className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold transition"
+                        className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold transition cursor-pointer"
                       >
                         Reject
                       </button>
                       <button
+                        type="button"
                         onClick={() => openDecisionModal(ap, "approved")}
-                        className="px-3.5 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-bold transition shadow-sm"
+                        className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition cursor-pointer"
                       >
                         Approve
                       </button>
@@ -241,38 +246,43 @@ export default function ApprovalsView({ onSelectTicket }) {
         )}
       </div>
 
-      {/* Decision Modal - Portaled to document.body so it NEVER clips */}
+      {/* Decision Modal */}
       {decisionModal && typeof document !== "undefined" && createPortal(
-        <div className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-[#d4e3f3] rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150">
-            <h3 className="text-base font-bold text-slate-900 mb-2 flex items-center gap-2">
+        <div className="fixed inset-0 z-[9999] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-6 shadow-2xl text-[#111827]">
+            <h3 className="text-base font-bold text-[#111827] mb-2 flex items-center gap-2">
               {decisionModal.decision === "approved" ? (
                 <>
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  <span>Confirm Approval of Refund</span>
+                  <span>
+                    Confirm Approval —{" "}
+                    {decisionModal.ap?.action_type === "cancel_subscription" && decisionModal.ap?.payload?.mode === "reactivate"
+                      ? "Reactivate Subscription"
+                      : (decisionModal.ap?.action_type || "Action").replaceAll("_", " ")}
+                  </span>
                 </>
               ) : (
                 <>
                   <XCircle className="h-4 w-4 text-rose-600" />
-                  <span>Reject Refund Request</span>
+                  <span>Reject Action Request</span>
                 </>
               )}
             </h3>
-            <p className="text-xs text-slate-500 mb-4">
+            <p className="text-xs text-[#64748B] mb-4">
               {decisionModal.decision === "approved"
-                ? "This will re-check facts with Stripe and immediately issue the refund. The customer will receive an email confirmation."
-                : "This will decline the refund and update the ticket status. Reason will be recorded in audit log."}
+                ? "SupportPilot will re-verify current facts with Stripe before executing and notifying the customer."
+                : "This will decline the requested action and record your decision reason in the audit log."}
             </p>
 
             <form onSubmit={handleConfirmDecision} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Decision Reason / Note</label>
+                <label className="block text-xs font-semibold text-[#111827] mb-1">Decision Reason / Note</label>
                 <textarea
                   required
                   rows={3}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  className="w-full bg-[#f8fafd] border border-[#d4e3f3] rounded-xl p-3 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white shadow-inner"
+                  className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3 text-xs text-[#111827] placeholder-[#64748B] focus:outline-none focus:border-[#635BFF] focus:bg-white"
                 />
               </div>
 
@@ -280,17 +290,17 @@ export default function ApprovalsView({ onSelectTicket }) {
                 <button
                   type="button"
                   onClick={() => setDecisionModal(null)}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl"
+                  className="px-3.5 py-2 text-xs font-medium text-[#64748B] hover:text-[#111827] hover:bg-slate-100 rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={decidingId !== null}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold text-white shadow-md transition ${
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 ${
                     decisionModal.decision === "approved"
-                      ? "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-emerald-500/20"
-                      : "bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 shadow-rose-500/20"
+                      ? "bg-emerald-600 hover:bg-emerald-700"
+                      : "bg-rose-600 hover:bg-rose-700"
                   }`}
                 >
                   {decidingId ? "Processing…" : `Confirm ${decisionModal.decision === "approved" ? "Approval" : "Rejection"}`}

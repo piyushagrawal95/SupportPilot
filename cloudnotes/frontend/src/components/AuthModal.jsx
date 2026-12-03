@@ -138,56 +138,64 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
   }
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="CloudNotes Authentication"
+      className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-950/55 backdrop-blur-xs"
+    >
       <div className="flex min-h-full items-center justify-center p-4">
-        <div className="relative my-auto w-full max-w-md bg-white border border-line rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+        <div className="relative my-auto w-full max-w-md bg-white border border-[#E2E8F0] rounded-2xl p-6 sm:p-8 shadow-2xl space-y-5 text-[#0F172A]">
         {/* Close Button */}
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-5 right-5 text-muted hover:text-ink p-1.5 rounded-full hover:bg-paper transition"
+          className="absolute top-4 right-4 text-[#64748B] hover:text-[#0F172A] p-1.5 rounded-xl hover:bg-[#F8FAFC] transition cursor-pointer"
           aria-label="Close dialog"
         >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
           </svg>
         </button>
 
         {/* Brand & Title */}
-        <div className="text-center space-y-1 pt-2">
-          <div className="inline-flex h-11 w-11 rounded-2xl bg-accent text-white items-center justify-center font-display font-black text-xl shadow-md shadow-accent/25 mb-2">
-            C
+        <div className="text-center space-y-1.5 pt-1">
+          <div className="inline-flex h-11 w-11 rounded-2xl bg-[#635BFF] text-white items-center justify-center font-bold text-lg shadow-sm mb-1">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25H12" />
+            </svg>
           </div>
-          <h2 className="font-display text-2xl font-bold text-ink">
+          <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">
             {recovery
               ? "Set New Password"
               : mode === "signup"
-              ? "Join CloudNotes"
+              ? "Create your CloudNotes account"
               : mode === "forgot"
               ? "Reset Password"
-              : "Welcome Back"}
+              : "Sign in to CloudNotes"}
           </h2>
-          <p className="text-xs text-muted">
+          <p className="text-xs text-[#64748B]">
             {recovery
               ? "Enter your new account password below"
               : mode === "signup"
-              ? "Start capturing your thoughts with zero lag"
+              ? "Start organizing Markdown notes, AI workflows, and tags"
               : mode === "forgot"
               ? "Enter your email to receive recovery instructions"
-              : "Sign in to access your notes workspace"}
+              : "Welcome back — pick up your workspace right where you left off"}
           </p>
         </div>
 
-        {/* Tab Switcher (if not recovery and not forgot) */}
+        {/* Tab Switcher */}
         {!recovery && mode !== "forgot" && (
-          <div className="flex rounded-xl bg-paper p-1 border border-line text-xs font-semibold">
+          <div className="flex rounded-xl bg-[#F8FAFC] p-1 border border-[#E2E8F0] text-xs font-semibold">
             <button
               type="button"
               onClick={() => {
                 setMode("login");
                 setMsg(null);
               }}
-              className={`flex-1 py-2 rounded-lg transition ${
-                mode === "login" ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"
+              className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
+                mode === "login" ? "bg-white text-[#0F172A] shadow-xs" : "text-[#64748B] hover:text-[#0F172A]"
               }`}
             >
               Sign In
@@ -198,8 +206,8 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                 setMode("signup");
                 setMsg(null);
               }}
-              className={`flex-1 py-2 rounded-lg transition ${
-                mode === "signup" ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"
+              className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
+                mode === "signup" ? "bg-white text-[#0F172A] shadow-xs" : "text-[#64748B] hover:text-[#0F172A]"
               }`}
             >
               Create Account
@@ -225,7 +233,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
               type="button"
               onClick={signInWithGoogle}
               disabled={busy}
-              className="w-full flex items-center justify-center gap-2.5 rounded-xl border border-line bg-white py-3 px-4 text-sm font-semibold text-ink hover:bg-paper transition disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2.5 rounded-xl border border-[#E2E8F0] bg-white py-2.5 px-4 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] transition disabled:opacity-50 cursor-pointer"
             >
               <svg className="w-4 h-4" viewBox="0 0 48 48" aria-hidden="true">
                 <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
@@ -236,10 +244,10 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
               <span>Continue with Google</span>
             </button>
 
-            <div className="flex items-center gap-3 text-[11px] text-muted">
-              <span className="h-px flex-1 bg-line" />
-              <span>or use email</span>
-              <span className="h-px flex-1 bg-line" />
+            <div className="flex items-center gap-3 text-[11px] text-[#64748B]">
+              <span className="h-px flex-1 bg-[#E2E8F0]" />
+              <span>or continue with email</span>
+              <span className="h-px flex-1 bg-[#E2E8F0]" />
             </div>
           </>
         )}
@@ -248,7 +256,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
         <form onSubmit={submit} className="space-y-4">
           {!recovery && mode === "signup" && (
             <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">Full Name</label>
+              <label className="block text-xs font-semibold text-[#0F172A] mb-1.5">Full Name</label>
               <input
                 type="text"
                 required
@@ -258,14 +266,14 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                 onChange={(e) => setFullName(e.target.value)}
                 autoComplete="name"
                 placeholder="Your full name"
-                className="w-full rounded-xl border border-line bg-paper/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"
+                className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
               />
             </div>
           )}
 
           {!recovery && (
             <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">Email address</label>
+              <label className="block text-xs font-semibold text-[#0F172A] mb-1.5">Email address</label>
               <input
                 type="email"
                 required
@@ -273,7 +281,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
                 placeholder="name@example.com"
-                className="w-full rounded-xl border border-line bg-paper/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"
+                className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
               />
             </div>
           )}
@@ -281,7 +289,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
           {mode !== "forgot" && (
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-semibold text-ink">
+                <label className="block text-xs font-semibold text-[#0F172A]">
                   {recovery ? "New password" : "Password"}
                 </label>
                 {mode === "login" && (
@@ -291,7 +299,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                       setMode("forgot");
                       setMsg(null);
                     }}
-                    className="text-xs text-accent hover:underline font-medium"
+                    className="text-xs text-[#635BFF] hover:underline font-medium cursor-pointer"
                   >
                     Forgot password?
                   </button>
@@ -299,7 +307,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
               </div>
               <div className="relative">
                 <svg
-                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-muted"
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-[#64748B]"
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="1.8"
@@ -320,26 +328,26 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete={mode === "signup" || recovery ? "new-password" : "current-password"}
                   placeholder="••••••••"
-                  className="w-full rounded-xl border border-line bg-paper/50 pl-11 pr-11 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:bg-white transition"
+                  className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-10 pr-10 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
                 />
                 <button
-  type="button"
-  onClick={() => setShowPassword((s) => !s)}
-  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-ink transition"
-  aria-label={showPassword ? "Hide password" : "Show password"}
-  title={showPassword ? "Hide password" : "Show password"}
->
-  {showPassword ? (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
-      <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-    </svg>
-  ) : (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" />
-    </svg>
-  )}
-</button>
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#0F172A] transition cursor-pointer"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  title={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? (
+                    <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                  ) : (
+                    <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" />
+                    </svg>
+                  )}
+                </button>
               </div>
               {enforceStrongPassword && <PasswordChecklist password={password} />}
             </div>
@@ -367,7 +375,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
           <button
             type="submit"
             disabled={busy || (Boolean(TURNSTILE_SITE_KEY) && !recovery && !captchaToken)}
-            className="w-full rounded-xl bg-accent py-3 px-4 font-bold text-white text-sm hover:bg-accent-dark transition disabled:opacity-50 shadow-md shadow-accent/25 hover:scale-[1.01] active:scale-[0.99]"
+            className="w-full rounded-xl bg-[#635BFF] hover:bg-[#5248F5] py-2.5 px-4 font-semibold text-white text-sm transition disabled:opacity-50 shadow-sm cursor-pointer"
           >
             {busy
               ? "Please wait…"
@@ -390,7 +398,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                 setMode("login");
                 setMsg(null);
               }}
-              className="text-xs text-muted hover:text-ink font-medium underline"
+              className="text-xs text-[#64748B] hover:text-[#0F172A] font-medium underline cursor-pointer"
             >
               Back to Sign In
             </button>

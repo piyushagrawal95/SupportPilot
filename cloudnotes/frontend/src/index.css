@@ -1,30 +1,38 @@
-@import url("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600&display=swap");
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Fraunces", serif;
-  --font-sans: "Inter", system-ui, sans-serif;
-  --color-paper: #faf6ef;
-  --color-ink: #1f1c17;
-  --color-muted: #6b655a;
-  --color-line: #e6dfd0;
-  --color-accent: #d9622b;
-  --color-accent-dark: #b84e1d;
+  --font-display: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-paper: #F8FAFC;
+  --color-surface: #FFFFFF;
+  --color-ink: #0F172A;
+  --color-muted: #64748B;
+  --color-line: #E2E8F0;
+  --color-accent: #635BFF;
+  --color-accent-dark: #5248F5;
+  --color-sky: #38BDF8;
+}
+
+html {
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
 }
 
 body {
   background: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Smooth scroll-reveal data animations */
 .scroll-reveal {
   opacity: 0;
-  transform: translateY(22px) scale(0.985);
+  transform: translateY(18px) scale(0.99);
   transition:
-    opacity 580ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 580ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 540ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 540ms cubic-bezier(0.22, 1, 0.36, 1);
   transition-delay: var(--reveal-delay, 0ms);
   will-change: opacity, transform;
 }
@@ -43,18 +51,18 @@ body {
 }
 
 /* ---------- Markdown preview (note body) ---------- */
-.md-preview { font-size: 0.8rem; line-height: 1.7; color: var(--color-ink); }
-.md-preview h2 { font-size: 1.05rem; font-weight: 700; margin: 1.4em 0 0.5em; padding-bottom: 0.25em; border-bottom: 1px solid var(--color-line); }
-.md-preview h3 { font-size: 0.95rem; font-weight: 700; margin: 1.1em 0 0.4em; }
-.md-preview p { margin: 0.5em 0; }
-.md-preview ul { list-style: disc; padding-left: 1.25rem; margin: 0.5em 0; }
-.md-preview ol { list-style: decimal; padding-left: 1.25rem; margin: 0.5em 0; }
+.md-preview { font-size: 0.875rem; line-height: 1.75; color: var(--color-ink); }
+.md-preview h2 { font-size: 1.1rem; font-weight: 700; margin: 1.4em 0 0.5em; padding-bottom: 0.3em; border-bottom: 1px solid var(--color-line); letter-spacing: -0.01em; }
+.md-preview h3 { font-size: 0.975rem; font-weight: 600; margin: 1.1em 0 0.4em; }
+.md-preview p { margin: 0.55em 0; }
+.md-preview ul { list-style: disc; padding-left: 1.25rem; margin: 0.55em 0; }
+.md-preview ol { list-style: decimal; padding-left: 1.25rem; margin: 0.55em 0; }
 .md-preview ul.contains-task-list { list-style: none; padding-left: 0; }
-.md-preview li { margin: 0.2em 0; }
-.md-preview strong { font-weight: 700; }
-.md-preview blockquote { border-left: 3px solid var(--color-accent); background: var(--color-paper); padding: 0.5em 0.9em; margin: 0.8em 0; border-radius: 0 0.5rem 0.5rem 0; }
-.md-preview table { border-collapse: collapse; width: 100%; margin: 0.8em 0; font-size: 0.75rem; }
-.md-preview th, .md-preview td { border: 1px solid var(--color-line); padding: 0.4em 0.6em; text-align: left; }
-.md-preview th { background: var(--color-paper); font-weight: 700; }
-.md-preview code { font-family: ui-monospace, monospace; background: var(--color-paper); padding: 0.1em 0.35em; border-radius: 0.25rem; }
-.md-preview input[type="checkbox"] { margin-right: 0.4em; }
+.md-preview li { margin: 0.25em 0; }
+.md-preview strong { font-weight: 600; color: #0F172A; }
+.md-preview blockquote { border-left: 3px solid var(--color-accent); background: #F8FAFC; padding: 0.55em 0.95em; margin: 0.8em 0; border-radius: 0 0.75rem 0.75rem 0; color: #334155; }
+.md-preview table { border-collapse: collapse; width: 100%; margin: 0.85em 0; font-size: 0.78rem; }
+.md-preview th, .md-preview td { border: 1px solid var(--color-line); padding: 0.45em 0.7em; text-align: left; }
+.md-preview th { background: #F8FAFC; font-weight: 600; }
+.md-preview code { font-family: var(--font-mono); background: #F1F5F9; padding: 0.12em 0.38em; border-radius: 0.3rem; font-size: 0.82em; color: #4338CA; }
+.md-preview input[type="checkbox"] { margin-right: 0.45em; accent-color: #635BFF; }

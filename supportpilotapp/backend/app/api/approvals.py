@@ -167,17 +167,27 @@ def decide_approval(
                 if action_type == "cancel_subscription":
                     evidence = a.get("evidence") or {}
                     mode = evidence.get("mode") or "period_end"
-                    res = actions.execute_cancellation(
-                        pool,
-                        ticket_id=ticket_id,
-                        stripe_customer_id=a["stripe_customer_id"],
-                        mode=mode,
-                        refund_amount_cents=amount_cents,
-                        charge_id=a["stripe_charge_id"],
-                        executed_by="ai_after_approval",
-                        approval_id=approval_id,
-                        conn=conn,
-                    )
+                    if mode == "reactivate":
+                        res = actions.execute_reactivation(
+                            pool,
+                            ticket_id=ticket_id,
+                            stripe_customer_id=a["stripe_customer_id"],
+                            executed_by="ai_after_approval",
+                            approval_id=approval_id,
+                            conn=conn,
+                        )
+                    else:
+                        res = actions.execute_cancellation(
+                            pool,
+                            ticket_id=ticket_id,
+                            stripe_customer_id=a["stripe_customer_id"],
+                            mode=mode,
+                            refund_amount_cents=amount_cents,
+                            charge_id=a["stripe_charge_id"],
+                            executed_by="ai_after_approval",
+                            approval_id=approval_id,
+                            conn=conn,
+                        )
                     if res.status in ("done", "already_done"):
                         sub_state = None
                         verify_err = None
@@ -226,14 +236,22 @@ def decide_approval(
                             conn.commit()
                             result_payload = {"ok": False, "status": "execution_failed", "approval_status": new_app_status, "error": err_text}
                         else:
-                            reply_text, ticket_status, _, handoff_reason = replies.cancellation_reply_from_state(
-                                sub_state,
-                                mode=mode,
-                                amount_cents=amount_cents,
-                                just_executed=(res.status == "done"),
-                                approved_by_team=True,
-                                ticket_id=ticket_id,
-                            )
+                            if mode == "reactivate":
+                                reply_text, ticket_status, _, handoff_reason = replies.reactivation_reply_from_state(
+                                    sub_state,
+                                    just_executed=(res.status == "done"),
+                                    approved_by_team=True,
+                                    ticket_id=ticket_id,
+                                )
+                            else:
+                                reply_text, ticket_status, _, handoff_reason = replies.cancellation_reply_from_state(
+                                    sub_state,
+                                    mode=mode,
+                                    amount_cents=amount_cents,
+                                    just_executed=(res.status == "done"),
+                                    approved_by_team=True,
+                                    ticket_id=ticket_id,
+                                )
                             if ticket_status == "needs_human":
                                 conn.execute(
                                     """

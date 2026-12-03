@@ -292,7 +292,7 @@ export default function ChatWidget({ session, onBillingChange }) {
       const res = await fetch(`${API}/chat/message`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ message: t, ticket_id: ticketId }),
+        body: JSON.stringify({ message: t, ticket_id: ticketId, request_id: localId }),
       });
 
       if (!res.ok) {
@@ -356,26 +356,31 @@ export default function ChatWidget({ session, onBillingChange }) {
   return (
     <div className="fixed bottom-5 right-5 z-50">
       {open && (
-        <div role="dialog" aria-label="Support chat"
-          className="mb-3 flex h-[32rem] w-[min(24rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-2xl transition-all">
-          <div className="border-b border-line bg-paper px-4 py-3 flex items-center justify-between">
-            <div>
+        <div
+          role="dialog"
+          aria-label="Support chat"
+          className="mb-3 flex h-[34rem] w-[min(25rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all text-[#0F172A]"
+        >
+          {/* Branded Header */}
+          <div className="bg-[#0F172A] px-4 py-3.5 text-white flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                <p className="font-display text-base font-bold text-ink">CloudNotes Support</p>
+                <span className="h-2.5 w-2.5 rounded-full bg-[#38BDF8] ring-2 ring-[#38BDF8]/30 shrink-0" />
+                <p className="text-sm font-semibold tracking-tight truncate">CloudNotes Support</p>
                 {ticketId && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-line/60 text-muted">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-[#38BDF8] border border-white/10">
                     #{ticketId}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-muted">
-                {session ? "We reply instantly with AI & live support" : "Sign in to chat with support"}
+              <p className="text-[11px] text-slate-300 mt-0.5 truncate">
+                {session ? "AI assistant & live billing specialists" : "Sign in to chat about your account"}
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 shrink-0">
               {ticketId && (
                 <button
+                  type="button"
                   onClick={() => {
                     persistTicketId(null);
                     localStorage.setItem("cloudnotes_fresh_chat_on_login", "1");
@@ -383,27 +388,31 @@ export default function ChatWidget({ session, onBillingChange }) {
                     setLastMsgId(0);
                   }}
                   title="Start a new support conversation"
-                  className="text-[11px] px-2 py-0.5 rounded bg-line/60 hover:bg-line text-ink font-medium transition"
+                  className="text-[11px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium transition cursor-pointer"
                 >
                   + New Chat
                 </button>
               )}
               <button
+                type="button"
                 onClick={() => setOpen(false)}
-                className="text-muted hover:text-ink text-sm p-1 rounded hover:bg-line/40 transition"
+                className="text-slate-300 hover:text-white text-sm p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer"
                 aria-label="Close"
               >
-                ✕
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
               </button>
             </div>
           </div>
 
-          <div className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3" aria-live="polite">
+          {/* Conversation Body */}
+          <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4 bg-[#F8FAFC]" aria-live="polite">
             {messages.map((m, i) => {
               if (m.from === "system") {
                 return (
                   <div key={i} className="text-center my-2">
-                    <span className="text-[11px] px-3 py-1 rounded-full bg-line/40 text-muted font-medium inline-block">
+                    <span className="text-[11px] px-3 py-1 rounded-full bg-white border border-[#E2E8F0] text-[#64748B] font-medium inline-block">
                       {m.text}
                     </span>
                   </div>
@@ -412,27 +421,61 @@ export default function ChatWidget({ session, onBillingChange }) {
 
               const isUser = m.from === "you";
               const isAgent = m.from === "agent";
+              const timestamp = m.createdAt
+                ? new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                : null;
 
               return (
-                <div key={i} className={isUser ? "flex justify-end" : "flex flex-col items-start"}>
-                  {isAgent && (
-                    <span className="text-[10px] font-semibold text-accent mb-0.5 ml-1">
-                      {m.agentName || "Support Team"}
-                    </span>
+                <div key={i} className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
+                  {!isUser && (
+                    <div className="flex items-center gap-1.5 mb-1 ml-1">
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          isAgent ? "bg-emerald-500" : "bg-[#38BDF8]"
+                        }`}
+                      />
+                      <span
+                        className={`text-[10px] font-semibold ${
+                          isAgent ? "text-emerald-700" : "text-[#64748B]"
+                        }`}
+                      >
+                        {isAgent ? m.agentName || "Live Support Agent" : "CloudNotes Assistant"}
+                      </span>
+                      {timestamp && <span className="text-[10px] text-[#64748B] font-mono">{timestamp}</span>}
+                    </div>
                   )}
-                  <p className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
+
+                  <div
+                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
                       isUser
-                        ? "bg-accent text-white shadow-sm"
+                        ? "bg-[#635BFF] text-white shadow-xs rounded-br-sm"
                         : isAgent
-                        ? "bg-amber-50 border border-amber-200 text-ink"
-                        : "bg-paper text-ink border border-line/60"}`}>
-                    {m.text || (m.pending && <span className="italic text-muted">{m.note}</span>)}
-                  </p>
+                        ? "bg-emerald-50 border border-emerald-200 text-[#0F172A] rounded-bl-sm"
+                        : "bg-white text-[#0F172A] border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.03)] rounded-bl-sm"
+                    }`}
+                  >
+                    {m.text ||
+                      (m.pending && (
+                        <span className="inline-flex items-center gap-1.5 text-[#64748B]">
+                          <span className="flex gap-1">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#635BFF] animate-bounce" />
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#635BFF] animate-bounce [animation-delay:150ms]" />
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8] animate-bounce [animation-delay:300ms]" />
+                          </span>
+                          <span className="italic">{m.note || "Checking account…"}</span>
+                        </span>
+                      ))}
+                  </div>
+
+                  {isUser && timestamp && (
+                    <span className="text-[10px] text-[#64748B] font-mono mt-1 mr-1">{timestamp}</span>
+                  )}
+
                   {m.pending && m.text && m.note && (
-                    <span className="mt-1 text-[11px] italic text-muted">{m.note}</span>
+                    <span className="mt-1 text-[11px] italic text-[#64748B] ml-1">{m.note}</span>
                   )}
                   {m.badge && (
-                    <span className="mt-1 rounded-full border border-line px-2 py-0.5 text-[10px] font-medium text-muted bg-paper">
+                    <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-indigo-200 px-2.5 py-0.5 text-[10px] font-semibold text-[#635BFF] bg-indigo-50">
                       {m.badge}
                     </span>
                   )}
@@ -444,12 +487,13 @@ export default function ChatWidget({ session, onBillingChange }) {
 
           {/* Quick Prompt Suggestions */}
           {messages.length <= 2 && session && (
-            <div className="p-2 border-t border-line/50 bg-paper/60 flex items-center gap-1.5 overflow-x-auto text-[11px]">
+            <div className="px-3 py-2 border-t border-[#E2E8F0] bg-white flex items-center gap-1.5 overflow-x-auto text-[11px]">
               {samplePrompts.map((p, idx) => (
                 <button
+                  type="button"
                   key={idx}
                   onClick={() => send(null, p)}
-                  className="px-2.5 py-1 bg-white border border-line rounded-lg text-muted hover:text-ink hover:border-accent whitespace-nowrap transition"
+                  className="px-2.5 py-1 bg-[#F8FAFC] border border-[#E2E8F0] rounded-full text-[#64748B] hover:text-[#635BFF] hover:border-[#635BFF] whitespace-nowrap transition cursor-pointer"
                 >
                   {p}
                 </button>
@@ -457,25 +501,38 @@ export default function ChatWidget({ session, onBillingChange }) {
             </div>
           )}
 
-          <form onSubmit={send} className="flex gap-2 border-t border-line p-3 bg-white">
-            <input value={text} onChange={(e) => setText(e.target.value)} disabled={!session || sending}
-              aria-label="Message" placeholder={session ? "Type your message…" : "Log in first"}
+          {/* Input Composer */}
+          <form onSubmit={send} className="flex gap-2 border-t border-[#E2E8F0] p-3 bg-white">
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              disabled={!session || sending}
+              aria-label="Message"
+              placeholder={session ? "Ask about billing, plans, or refunds…" : "Sign in to chat with support"}
               maxLength={2000}
-              className="min-w-0 flex-1 rounded-xl border border-line px-3.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-accent disabled:bg-paper" />
-            <button type="submit" disabled={!session || sending || !text.trim()}
-              className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-dark disabled:opacity-50 transition shadow-sm">
+              className="min-w-0 flex-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-xs text-[#0F172A] placeholder-[#64748B] focus:outline-none focus:border-[#635BFF] focus:bg-white disabled:opacity-60 transition"
+            />
+            <button
+              type="submit"
+              disabled={!session || sending || !text.trim()}
+              className="rounded-xl bg-[#635BFF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5248F5] disabled:opacity-50 transition shadow-xs cursor-pointer"
+            >
               {sending ? "Sending…" : "Send"}
             </button>
           </form>
         </div>
       )}
 
-      <button onClick={() => setOpen((o) => !o)} aria-expanded={open}
-        className="ml-auto relative flex items-center gap-2 rounded-full bg-ink px-5 py-3 text-xs font-bold text-white shadow-xl hover:bg-black transition-all hover:scale-105 active:scale-95">
-        <span className="h-2 w-2 rounded-full bg-accent animate-pulse" />
-        <span>{open ? "Close Chat" : "Need Help? Chat Support"}</span>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="ml-auto relative flex items-center gap-2.5 rounded-full bg-[#635BFF] hover:bg-[#5248F5] px-5 py-3 text-xs font-semibold text-white shadow-lg shadow-[#635BFF]/25 transition-all hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
+      >
+        <span className="h-2.5 w-2.5 rounded-full bg-[#38BDF8] ring-2 ring-white/30" />
+        <span>{open ? "Close Support" : "Support Chat"}</span>
         {!open && unreadCount > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 bg-rose-500 text-white font-black text-[10px] h-5 min-w-5 px-1.5 rounded-full flex items-center justify-center border-2 border-paper animate-bounce shadow">
+          <span className="absolute -top-1.5 -right-1.5 bg-rose-500 text-white font-bold text-[10px] h-5 min-w-5 px-1.5 rounded-full flex items-center justify-center border-2 border-[#F8FAFC] shadow">
             {unreadCount}
           </span>
         )}

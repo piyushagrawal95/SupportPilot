@@ -427,22 +427,44 @@ def handle_event(conn, event, pending_emails: list[dict] | None = None) -> int |
     return ticket_id
 
 
+def _record_webhook_error(event_id: str, event_type: str, payload: bytes, err: str) -> None:
+    """Persists webhook processing failure without hiding the exception from Stripe retries."""
+    try:
+        with pool.connection() as conn:
+            conn.execute(
+                "insert into stripe_events (event_id, type, payload, status, last_error) "
+                "values (%s, %s, %s, 'failed', %s) "
+                "on conflict (event_id) do update set status='failed', last_error=excluded.last_error",
+                (event_id, event_type, Jsonb(json.loads(payload)), err[:500]),
+            )
+    except Exception:
+        pass
+
+
 def process_event(event, payload: bytes) -> str:
     # Ek hi transaction DB work ke liye; emails transaction commit ke baad (connection pool deadlock se bachav)
     pending_emails: list[dict] = []
-    with pool.connection() as conn:
-        conn.execute(
-            "insert into stripe_events (event_id,type,payload) values(%s,%s,%s) on conflict (event_id) do nothing",
-            (event["id"], event["type"], Jsonb(json.loads(payload))),
-        )
+    try:
+        with pool.connection() as conn:
+            conn.execute(
+                "insert into stripe_events (event_id,type,payload,status) values(%s,%s,%s,'pending') "
+                "on conflict (event_id) do nothing",
+                (event["id"], event["type"], Jsonb(json.loads(payload))),
+            )
 
-        row = conn.execute("select processed_at from stripe_events where event_id=%s for update", (event["id"],)).fetchone()
-        if row["processed_at"] is not None:
-            return "duplicate"
+            row = conn.execute("select processed_at from stripe_events where event_id=%s for update", (event["id"],)).fetchone()
+            if row["processed_at"] is not None:
+                return "duplicate"
 
-        handle_event(conn, event, pending_emails=pending_emails)
+            handle_event(conn, event, pending_emails=pending_emails)
 
-        conn.execute("update stripe_events set processed_at=now() where event_id=%s", (event["id"],))
+            conn.execute(
+                "update stripe_events set processed_at=now(), status='processed', last_error=null where event_id=%s",
+                (event["id"],),
+            )
+    except Exception as exc:
+        _record_webhook_error(event["id"], event.get("type", "unknown"), payload, str(exc))
+        raise
 
     for job in pending_emails:
         emailer.send_once(pool, **job)

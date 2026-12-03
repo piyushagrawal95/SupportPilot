@@ -223,10 +223,13 @@ def takeover_ticket(ticket_id: int, auth: dict = Depends(require_internal_or_sta
         if auth.get("type") == "staff" and t["assigned_agent_id"] and t["assigned_agent_id"] != agent_id and role != "admin":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This ticket is already being handled by another agent.")
 
-        conn.execute(
-            "update tickets set assigned_agent_id = %s, status = 'open', updated_at = now() where id = %s",
-            (agent_id, ticket_id),
-        )
+        updated = conn.execute(
+            "update tickets set assigned_agent_id = %s, status = 'open', updated_at = now() "
+            "where id = %s and (assigned_agent_id is null or assigned_agent_id = %s or %s = 'admin') returning id",
+            (agent_id, ticket_id, agent_id, role or ""),
+        ).fetchone()
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This ticket is already being handled by another agent.")
 
         conn.execute(
             "insert into messages (ticket_id, sender, content) values (%s, 'system', %s)",

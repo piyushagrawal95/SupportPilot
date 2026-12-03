@@ -213,6 +213,12 @@ def cancel_key(stripe_customer_id: str, mode: str, subscription_id: str | None =
     return f"cancel:{stripe_customer_id}:{mode}"
 
 
+def reactivate_key(stripe_customer_id: str, subscription_id: str | None = None) -> str:
+    if subscription_id:
+        return f"reactivate:{stripe_customer_id}:{subscription_id}"
+    return f"reactivate:{stripe_customer_id}"
+
+
 def _sub_to_dict(obj, default_status: str | None = None) -> dict:
     """Normalizes Stripe Subscription objects, plain dicts, and test mocks into a plain dict."""
     if isinstance(obj, dict):
@@ -236,6 +242,9 @@ def _sub_to_dict(obj, default_status: str | None = None) -> dict:
             "status": st if isinstance(st, str) else default_status,
             "cancel_at_period_end": cap_end if isinstance(cap_end, bool) else False,
         }
+        cust_val = getattr(obj, "customer", None)
+        if isinstance(cust_val, str):
+            d["customer"] = cust_val
         for key in ("current_period_end", "cancel_at", "canceled_at", "ended_at"):
             val = getattr(obj, key, None)
             if isinstance(val, (int, float)) and not isinstance(val, bool):
@@ -581,6 +590,169 @@ def execute_cancellation(
                 _finish(c, action_id, ticket_id, executed_by, "failed", error=str(e))
                 c.commit()
                 return ActionResult("failed", f"Stripe cancellation failed: {e}")
+        except Exception:
+            try:
+                c.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            _safe_unlock(c, base_key)
+
+
+def execute_reactivation(
+    pool,
+    *,
+    ticket_id: int,
+    stripe_customer_id: str,
+    subscription_id: str | None = None,
+    executed_by: str = "ai_auto",
+    approval_id: int | None = None,
+    conn=None,
+) -> ActionResult:
+    """Removes a scheduled cancellation (cancel_at_period_end=False) atomically with Stripe.
+    Verifies subscription ownership and re-reads Stripe state before returning done."""
+    try:
+        cancelable_sub, canceled_sub = _inspect_customer_subscriptions(stripe_customer_id, subscription_id)
+    except stripe.StripeError as e:
+        return ActionResult("failed", f"Could not verify subscription with Stripe: {e}")
+
+    target_sub = cancelable_sub or canceled_sub
+    if target_sub and isinstance(target_sub.get("customer"), str) and target_sub["customer"] != stripe_customer_id:
+        return ActionResult("rejected", "Subscription does not belong to this customer")
+
+    sub_id = (target_sub.get("id") if target_sub else None) or subscription_id
+    base_key = reactivate_key(stripe_customer_id, sub_id)
+
+    cm = nullcontext(conn) if conn is not None else pool.connection()
+    with cm as c:
+        c.execute("select pg_advisory_lock(hashtext(%s))", (base_key,))
+        try:
+            row = c.execute("select id, status, stripe_ref from actions where idempotency_key=%s", (base_key,)).fetchone()
+            exec_key = base_key
+            if row and row["status"] == "done":
+                if cancelable_sub and not bool(cancelable_sub.get("cancel_at_period_end", False)):
+                    return ActionResult(
+                        "already_done",
+                        "Subscription is already active with no scheduled cancellation",
+                        cancelable_sub.get("id") or row["stripe_ref"],
+                        subscription_status=cancelable_sub.get("status"),
+                        cancel_at_period_end=False,
+                        period_end_ts=_extract_period_end_ts(cancelable_sub),
+                    )
+                if cancelable_sub is None and canceled_sub is not None:
+                    return ActionResult(
+                        "rejected",
+                        "Subscription is already canceled in Stripe and cannot be reactivated",
+                        canceled_sub.get("id") or row["stripe_ref"],
+                        subscription_status="canceled",
+                        cancel_at_period_end=False,
+                        canceled_at_ts=_extract_canceled_at_ts(canceled_sub),
+                    )
+                exec_key = f"{base_key}:t{ticket_id}"
+                row = c.execute("select id, status, stripe_ref from actions where idempotency_key=%s", (exec_key,)).fetchone()
+                if row and row["status"] == "done" and cancelable_sub and not bool(cancelable_sub.get("cancel_at_period_end", False)):
+                    return ActionResult(
+                        "already_done",
+                        "Subscription reactivation was already completed",
+                        row["stripe_ref"],
+                        subscription_status=cancelable_sub.get("status"),
+                        cancel_at_period_end=False,
+                        period_end_ts=_extract_period_end_ts(cancelable_sub),
+                    )
+
+            if executed_by == "ai_auto":
+                blocked, _ = _switch_guard(c, "cancellation")
+                if blocked:
+                    code, reason = blocked
+                    _log(c, ticket_id, "action_blocked", executed_by,
+                         {"code": code, "reason": reason, "mode": "reactivate"})
+                    c.commit()
+                    return ActionResult("blocked", reason, code=code)
+
+            if cancelable_sub is None and canceled_sub is not None:
+                return ActionResult(
+                    "rejected",
+                    "Subscription is already canceled in Stripe and cannot be reactivated",
+                    canceled_sub.get("id"),
+                    subscription_status="canceled",
+                    cancel_at_period_end=False,
+                    canceled_at_ts=_extract_canceled_at_ts(canceled_sub),
+                )
+
+            if not cancelable_sub or not sub_id:
+                return ActionResult("failed", "No active subscription found to reactivate", None)
+
+            if not bool(cancelable_sub.get("cancel_at_period_end", False)):
+                return ActionResult(
+                    "already_done",
+                    "Subscription is already active with no scheduled cancellation",
+                    sub_id,
+                    subscription_status=cancelable_sub.get("status"),
+                    cancel_at_period_end=False,
+                    period_end_ts=_extract_period_end_ts(cancelable_sub),
+                )
+
+            if row:
+                action_id = row["id"]
+                c.execute(
+                    "update actions set status='pending', error=null, completed_at=null, "
+                    "executed_by=%s, ticket_id=%s, approval_id=%s where id=%s",
+                    (executed_by, ticket_id, approval_id, action_id),
+                )
+            else:
+                action_id = c.execute(
+                    "insert into actions (ticket_id, type, stripe_customer_id, idempotency_key, executed_by, approval_id) "
+                    "values (%s, 'cancel_subscription', %s, %s, %s, %s) returning id",
+                    (ticket_id, stripe_customer_id, exec_key, executed_by, approval_id),
+                ).fetchone()["id"]
+
+            c.commit()
+
+            try:
+                _sub_to_dict(stripe.Subscription.modify(sub_id, cancel_at_period_end=False, idempotency_key=exec_key))
+                verified = _sub_to_dict(stripe.Subscription.retrieve(sub_id))
+                if isinstance(verified.get("customer"), str) and verified["customer"] != stripe_customer_id:
+                    _finish(c, action_id, ticket_id, executed_by, "failed",
+                            error="Subscription does not belong to this customer",
+                            stripe_ref=verified.get("id") or sub_id,
+                            data={"mode": "reactivate"})
+                    c.commit()
+                    return ActionResult("rejected", "Subscription does not belong to this customer")
+
+                st = verified.get("status")
+                cap_end = bool(verified.get("cancel_at_period_end", False))
+                if st in ("active", "trialing", "past_due") and not cap_end:
+                    _finish(c, action_id, ticket_id, executed_by, "done",
+                            stripe_ref=verified.get("id") or sub_id,
+                            data={"mode": "reactivate", "cancel_at_period_end": False, "observed_status": st})
+                    c.commit()
+                    return ActionResult(
+                        "done",
+                        "Scheduled cancellation removed; subscription remains active",
+                        verified.get("id") or sub_id,
+                        subscription_status=st,
+                        cancel_at_period_end=False,
+                        period_end_ts=_extract_period_end_ts(verified),
+                    )
+
+                _finish(c, action_id, ticket_id, executed_by, "failed",
+                        error="Stripe did not confirm removal of scheduled cancellation",
+                        stripe_ref=verified.get("id") or sub_id,
+                        data={"mode": "reactivate", "observed_status": st, "cancel_at_period_end": cap_end})
+                c.commit()
+                return ActionResult(
+                    "failed",
+                    "Stripe did not confirm removal of scheduled cancellation",
+                    verified.get("id") or sub_id,
+                    subscription_status=st,
+                    cancel_at_period_end=cap_end,
+                    canceled_at_ts=_extract_canceled_at_ts(verified),
+                )
+            except stripe.StripeError as e:
+                _finish(c, action_id, ticket_id, executed_by, "failed", error=str(e), data={"mode": "reactivate"})
+                c.commit()
+                return ActionResult("failed", f"Stripe reactivation failed: {e}")
         except Exception:
             try:
                 c.rollback()
