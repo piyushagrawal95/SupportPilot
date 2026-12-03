@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.db.pool import pool
 from app.domain.decisions import Outcome
 from app.domain.policy import decide_failed_payment_link
-from app.services import emailer, limits
+from app.services import audit, emailer, limits
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -485,6 +485,13 @@ async def stripe_webhook(request: Request):
     try:
         stripe.Webhook.construct_event(payload, signature, settings.stripe_webhook_secret)
     except (ValueError, stripe.SignatureVerificationError):
+        audit.record_audit(
+            pool,
+            actor_type="webhook",
+            action="stripe_webhook_invalid_signature",
+            status="denied",
+            ip_address=request.client.host if request.client else None,
+        )
         raise HTTPException(status_code=400, detail="Invalid webhook")
 
     event = json.loads(payload)
@@ -492,7 +499,25 @@ async def stripe_webhook(request: Request):
     # Error aaya to 500 jaayega, Stripe baad me dobara bhejega
     try:
         result = await run_in_threadpool(process_event, event, payload)
-    except Exception:
+    except Exception as exc:
         logging.getLogger("uvicorn.error").exception("WEBHOOK FAILED")
+        audit.record_audit(
+            pool,
+            actor_type="webhook",
+            action="stripe_webhook_failed",
+            target_type="stripe_event",
+            target_id=event.get("id"),
+            status="failed",
+            details={"event_type": event.get("type"), "error": str(exc)},
+        )
         raise HTTPException(status_code=500, detail="Internal error processing webhook")
+    audit.record_audit(
+        pool,
+        actor_type="webhook",
+        action="stripe_webhook_processed",
+        target_type="stripe_event",
+        target_id=event.get("id"),
+        status="ok",
+        details={"event_type": event.get("type"), "result": result},
+    )
     return {"status": result}

@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from app.core.security import get_current_staff, require_roles
 from app.db.pool import pool
-from app.services import actions, emailer, replies
+from app.services import actions, audit, emailer, replies
 
 router = APIRouter(prefix="/approvals", tags=["approvals"])
 
@@ -120,7 +120,7 @@ def decide_approval(
         conn.execute("select pg_advisory_lock(hashtext('approval_decide_' || %s))", (str(approval_id),))
         try:
             a = conn.execute(
-                "select a.*, t.stripe_customer_id, t.use_case, c.email as customer_email "
+                "select a.*, t.stripe_customer_id, t.use_case, t.assigned_agent_id, c.email as customer_email "
                 "from approvals a "
                 "join tickets t on a.ticket_id = t.id "
                 "left join customers c on t.customer_id = c.id "
@@ -156,6 +156,24 @@ def decide_approval(
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"Approval has already been decided: {a['status']}",
+                )
+
+            if a.get("assigned_agent_id") == staff_id and current_user.get("role") != "admin":
+                audit.record_audit(
+                    conn,
+                    actor_type="staff",
+                    actor_id=staff_id,
+                    actor_role=current_user.get("role"),
+                    actor_email=current_user.get("email"),
+                    action="approval_self_decide_blocked",
+                    target_type="approval",
+                    target_id=approval_id,
+                    ticket_id=a["ticket_id"],
+                    status="denied",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Separation of duties: an assigned agent cannot approve their own ticket operation.",
                 )
 
             ticket_id = a["ticket_id"]
@@ -484,6 +502,24 @@ def decide_approval(
 
     for job in email_jobs:
         emailer.send_once(pool, **job)
+
+    audit.record_audit(
+        pool,
+        actor_type="staff",
+        actor_id=staff_id,
+        actor_role=current_user.get("role"),
+        actor_email=current_user.get("email"),
+        action=f"approval_{body.decision}",
+        target_type="approval",
+        target_id=approval_id,
+        ticket_id=a["ticket_id"] if a else None,
+        status="ok" if (result_payload or {}).get("ok") else "failed",
+        details={
+            "decision": body.decision,
+            "reason": body.reason,
+            "result_status": (result_payload or {}).get("status"),
+        },
+    )
 
     return result_payload
 

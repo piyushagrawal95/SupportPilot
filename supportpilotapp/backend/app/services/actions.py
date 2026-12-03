@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import stripe
 from psycopg.types.json import Jsonb
 from app.core.config import settings
+from app.services import audit
 from app.services.stripe_facts import _plain
 
 stripe.api_key = settings.stripe_secret_key
@@ -91,8 +92,19 @@ def _finish(conn, action_id, ticket_id, actor, status, error=None, stripe_ref=No
         "update actions set status=%s, error=%s, stripe_ref=%s, completed_at=now() where id=%s",
         (status, error, stripe_ref, action_id),
     )
-    _log(conn, ticket_id, "action_done" if status == "done" else "action_failed", actor,
-         {"action_id": action_id, "error": error, "stripe_ref": stripe_ref, **(data or {})})
+    payload = {"action_id": action_id, "error": error, "stripe_ref": stripe_ref, **(data or {})}
+    _log(conn, ticket_id, "action_done" if status == "done" else "action_failed", actor, payload)
+    audit.record_audit(
+        conn,
+        actor_type="ai" if str(actor).startswith("ai") else "staff",
+        actor_id=actor,
+        action=f"financial_action_{status}",
+        target_type="stripe_action",
+        target_id=action_id,
+        ticket_id=ticket_id,
+        status=status,
+        details=payload,
+    )
 
 
 def _safe_unlock(conn, *keys: str) -> None:

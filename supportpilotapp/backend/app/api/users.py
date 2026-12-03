@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from app.core.security import require_roles
 from app.db.pool import pool
+from app.services import audit
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -74,12 +75,30 @@ def update_staff_role(
         raise HTTPException(status_code=400, detail="Cannot demote your own admin account")
 
     with pool.connection() as conn:
+        old_row = conn.execute("select role, email from staff_users where id = %s", (user_id,)).fetchone()
         updated = conn.execute(
-            "update staff_users set role = %s where id = %s returning id, email, name, role",
+            "update staff_users set role = %s, session_version = coalesce(session_version, 1) + 1 "
+            "where id = %s returning id, email, name, role",
             (body.role, user_id),
         ).fetchone()
         if not updated:
             raise HTTPException(status_code=404, detail="Staff user not found")
+        conn.execute(
+            "update staff_sessions set revoked_at = now() where staff_user_id = %s and revoked_at is null",
+            (user_id,),
+        )
+        audit.record_audit(
+            conn,
+            actor_type="staff",
+            actor_id=current_user["id"],
+            actor_role=current_user["role"],
+            actor_email=current_user["email"],
+            action="role_changed",
+            target_type="staff_user",
+            target_id=user_id,
+            status="ok",
+            details={"old_role": old_row["role"] if old_row else None, "new_role": body.role, "target_email": updated["email"]},
+        )
 
     return {"ok": True, "staff": dict(updated)}
 
@@ -93,13 +112,25 @@ def delete_staff_user(
 
     with pool.connection() as conn:
         deleted = conn.execute(
-            "delete from staff_users where id = %s returning id, email",
+            "delete from staff_users where id = %s returning id, email, role",
             (user_id,),
         ).fetchone()
         if not deleted:
             raise HTTPException(status_code=404, detail="Staff user not found")
+        audit.record_audit(
+            conn,
+            actor_type="staff",
+            actor_id=current_user["id"],
+            actor_role=current_user["role"],
+            actor_email=current_user["email"],
+            action="staff_deleted",
+            target_type="staff_user",
+            target_id=user_id,
+            status="ok",
+            details={"deleted_email": deleted["email"], "deleted_role": deleted.get("role")},
+        )
 
-    return {"ok": True, "deleted": dict(deleted)}
+    return {"ok": True, "deleted": {"id": deleted["id"], "email": deleted["email"]}}
 
 @router.post("/role-requests/{request_id}/decide")
 def decide_role_request(
@@ -118,16 +149,32 @@ def decide_role_request(
         if req["status"] != "pending":
             raise HTTPException(status_code=400, detail=f"Request is already {req['status']}")
 
-        # If approved, update staff user role
+        # If approved, update staff user role and invalidate existing sessions
         if body.decision == "approved":
             conn.execute(
-                "update staff_users set role = %s where id = %s",
+                "update staff_users set role = %s, session_version = coalesce(session_version, 1) + 1 where id = %s",
                 (req["requested_role"], req["staff_user_id"]),
+            )
+            conn.execute(
+                "update staff_sessions set revoked_at = now() where staff_user_id = %s and revoked_at is null",
+                (req["staff_user_id"],),
             )
 
         conn.execute(
             "update role_requests set status = %s, decided_at = %s, decided_by = %s where id = %s",
             (body.decision, now, current_user["id"], request_id),
+        )
+        audit.record_audit(
+            conn,
+            actor_type="staff",
+            actor_id=current_user["id"],
+            actor_role=current_user["role"],
+            actor_email=current_user["email"],
+            action=f"role_upgrade_{body.decision}",
+            target_type="role_request",
+            target_id=request_id,
+            status="ok",
+            details={"staff_user_id": req["staff_user_id"], "requested_role": req["requested_role"]},
         )
 
     return {"ok": True, "decision": body.decision}

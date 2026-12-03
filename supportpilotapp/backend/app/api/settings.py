@@ -9,6 +9,7 @@ from app.core.config import settings as app_settings
 from app.core.security import get_current_staff, require_roles
 from app.api.auth import hash_password, validate_password_strength
 from app.db.pool import pool
+from app.services import audit
 from app.services.understand import SYSTEM_PROMPT
 
 import re
@@ -155,6 +156,36 @@ def update_settings(
 
     with pool.connection() as conn:
         updated = conn.execute(sql, tuple(params)).fetchone()
+        changed_fields = {
+            k: v
+            for k, v in body.model_dump(exclude_none=True).items()
+        }
+        action_name = (
+            "automation_toggle"
+            if ("ai_enabled" in changed_fields or "watching_mode" in changed_fields or "auto_refunds_paused" in changed_fields)
+            else "settings_updated"
+        )
+        audit.record_audit(
+            conn,
+            actor_type="staff",
+            actor_id=current_user["id"],
+            actor_role=current_user["role"],
+            actor_email=current_user["email"],
+            action=action_name,
+            target_type="settings",
+            target_id="1",
+            status="ok",
+            details=changed_fields,
+        )
+        if body.ai_enabled is False or (body.daily_cap_cents is not None and body.daily_cap_cents > 50000):
+            audit.create_security_alert(
+                conn,
+                kind="unusual_admin_activity",
+                severity="medium",
+                actor_ref=current_user.get("email"),
+                summary=f"Critical governance update ({action_name}) by {current_user.get('email')}",
+                details=changed_fields,
+            )
 
     return {"ok": True, "settings": dict(updated)}
 
@@ -204,6 +235,8 @@ def update_team_member(
         validate_password_strength(pw)
         updates.append("password_hash = %s")
         params.append(hash_password(pw))
+    if body.password is not None or body.role is not None:
+        updates.append("session_version = coalesce(session_version, 1) + 1")
 
     if not updates:
         raise HTTPException(status_code=400, detail="No fields provided to update")
@@ -215,6 +248,11 @@ def update_team_member(
         updated = conn.execute(sql, tuple(params)).fetchone()
         if not updated:
             raise HTTPException(status_code=404, detail="Team member not found")
+        if body.password is not None or body.role is not None:
+            conn.execute(
+                "update staff_sessions set revoked_at = now() where staff_user_id = %s and revoked_at is null",
+                (user_id,),
+            )
 
     return {"ok": True, "member": dict(updated)}
 

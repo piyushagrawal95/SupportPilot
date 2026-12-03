@@ -27,6 +27,7 @@ export async function apiRequest(endpoint, options = {}) {
   let res;
   try {
     res = await fetch(`${API_BASE}${endpoint}`, {
+      credentials: "include",
       ...options,
       headers,
       signal: options.signal || controller.signal,
@@ -58,8 +59,19 @@ export async function apiRequest(endpoint, options = {}) {
 }
 
 export const api = {
-  // Auth
+  // Auth & MFA
   login: (email, password) => apiRequest("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+  verifyMfaLogin: (mfa_token, code) =>
+    apiRequest("/api/auth/login/mfa", { method: "POST", body: JSON.stringify({ mfa_token, code }) }),
+  setupMfa: () => apiRequest("/api/auth/mfa/setup", { method: "POST" }),
+  enableMfa: (setup_token, code) =>
+    apiRequest("/api/auth/mfa/enable", { method: "POST", body: JSON.stringify({ setup_token, code }) }),
+  disableMfa: (password, code) =>
+    apiRequest("/api/auth/mfa/disable", { method: "POST", body: JSON.stringify({ password, code }) }),
+  logout: () => apiRequest("/api/auth/logout", { method: "POST" }),
+  logoutAll: () => apiRequest("/api/auth/logout-all", { method: "POST" }),
+  changePassword: (current_password, new_password) =>
+    apiRequest("/api/auth/change-password", { method: "POST", body: JSON.stringify({ current_password, new_password }) }),
   registerAdmin: (name, email, password) =>
     apiRequest("/api/auth/register-admin", { method: "POST", body: JSON.stringify({ name, email, password }) }),
   registerStaff: (name, email, password) =>
@@ -132,6 +144,19 @@ export const api = {
   updateStaffRole: (id, role) => apiRequest(`/api/users/staff/${id}/role`, { method: "PUT", body: JSON.stringify({ role }) }),
   deleteStaffUser: (id) => apiRequest(`/api/users/staff/${id}`, { method: "DELETE" }),
   decideRoleRequest: (id, decision) => apiRequest(`/api/users/role-requests/${id}/decide`, { method: "POST", body: JSON.stringify({ decision }) }),
+
+  // Security Monitoring & Immutable Audit Logs
+  getAuditLogs: (params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    return apiRequest(`/api/security/audit-logs${query ? `?${query}` : ""}`);
+  },
+  getSecurityAlerts: (status = "all") => apiRequest(`/api/security/alerts?status=${encodeURIComponent(status)}`),
+  resolveSecurityAlert: (id, status, resolution_note) =>
+    apiRequest(`/api/security/alerts/${id}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ status, resolution_note }),
+    }),
+  getSystemHealth: () => apiRequest("/api/security/health"),
 
   // Test Suite & Decision Log
   runTests: () => apiRequest("/api/tests/run"),

@@ -25,6 +25,7 @@ import { checkPasswordRules, PASSWORD_POLICY_MESSAGE } from "../utils/passwordRu
 export default function SettingsView() {
   const { isAdmin, user } = useAuth();
   const [data, setData] = useState(null);
+  const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -54,8 +55,12 @@ export default function SettingsView() {
   const fetchSettings = async () => {
     setLoading(true);
     try {
-      const res = await api.getSettings();
+      const [res, healthRes] = await Promise.all([
+        api.getSettings(),
+        api.getSystemHealth().catch(() => null),
+      ]);
       setData(res);
+      setHealth(healthRes);
       const s = res.settings;
       setAiEnabled(s.ai_enabled);
       setWatchingMode(s.watching_mode);
@@ -458,6 +463,33 @@ export default function SettingsView() {
             {data.stripe?.status}
           </span>
         </div>
+
+        {health && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 text-xs">
+            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <p className="text-[11px] text-[#64748B]">Database Health</p>
+              <p className={`font-semibold mt-0.5 ${health.database_ok ? "text-emerald-700" : "text-rose-700"}`}>
+                {health.database_ok ? "Connected" : "Degraded"}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <p className="text-[11px] text-[#64748B]">Webhooks Processed</p>
+              <p className="font-mono font-bold text-[#111827] mt-0.5">{health.webhooks?.processed ?? 0}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <p className="text-[11px] text-[#64748B]">Webhook Failures</p>
+              <p className={`font-mono font-bold mt-0.5 ${(health.webhooks?.failed || 0) > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                {health.webhooks?.failed ?? 0}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <p className="text-[11px] text-[#64748B]">Open Security Alerts</p>
+              <p className={`font-mono font-bold mt-0.5 ${(health.open_security_alerts || 0) > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                {health.open_security_alerts ?? 0}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Add Member Modal */}

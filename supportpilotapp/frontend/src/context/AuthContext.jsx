@@ -37,10 +37,27 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     const res = await api.login(email, password);
-    localStorage.setItem("last_activity_at",String(Date.now()))
+    if (res.mfa_required) {
+      return { mfaRequired: true, mfaToken: res.mfa_token, user: res.user };
+    }
+    localStorage.setItem("last_activity_at", String(Date.now()));
     setToken(res.token);
     setUser(res.user);
     return res.user;
+  };
+
+  const verifyMfaLogin = async (mfaToken, code) => {
+    const res = await api.verifyMfaLogin(mfaToken, code);
+    localStorage.setItem("last_activity_at", String(Date.now()));
+    setToken(res.token);
+    setUser(res.user);
+    return res.user;
+  };
+
+  const refreshUser = async () => {
+    const me = await api.getMe();
+    setUser(me);
+    return me;
   };
 
   const registerAdmin = async (name, email, password) => {
@@ -60,6 +77,14 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    api.logout().catch(() => {});
+    localStorage.removeItem("last_activity_at");
+    setToken(null);
+    setUser(null);
+  };
+
+  const logoutAll = async () => {
+    await api.logoutAll().catch(() => {});
     localStorage.removeItem("last_activity_at");
     setToken(null);
     setUser(null);
@@ -83,9 +108,12 @@ export function AuthProvider({ children }) {
         user,
         loading,
         login,
+        verifyMfaLogin,
+        refreshUser,
         registerAdmin,
         registerStaff,
         logout,
+        logoutAll,
         updateAvailability,
         isRole,
         isAdmin: user?.role === "admin",

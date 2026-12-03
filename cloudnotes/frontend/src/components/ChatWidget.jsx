@@ -2,7 +2,19 @@ import { useState, useEffect, useRef } from "react";
 
 const API = import.meta.env.VITE_API_URL;
 
-const GREETING = { from: "bot", text: "Hi, I can help with billing questions. What do you need?" };
+const GREETING = {
+  from: "bot",
+  text: "Hi! Welcome to CloudNotes Support 👋\nI'm here to help you with your account, subscription, and payments. What can I help you with today?",
+};
+
+const QUICK_CATEGORIES = [
+  { id: "billing", label: "Billing & Payments", prompt: "Tell me about my current billing status and recent payments" },
+  { id: "subscription", label: "Subscription Management", prompt: "When will I be charged next? Check my subscription status" },
+  { id: "refund", label: "Refund Request", prompt: "I would like to request a refund for my payment" },
+  { id: "failed", label: "Failed Payment", prompt: "I need help fixing a failed payment on my account" },
+  { id: "account", label: "Account Issues", prompt: "I need help with an issue on my CloudNotes account" },
+  { id: "human", label: "Talk to a Human", action: "request_human", prompt: "I want to speak to a human support agent" },
+];
 
 // Backend ke ticket status -> customer ko dikhne wala label
 const STATUS_LABEL = {
@@ -38,6 +50,9 @@ export default function ChatWidget({ session, onBillingChange }) {
   const [messages, setMessages] = useState([GREETING]);
   const [lastMsgId, setLastMsgId] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [chatContext, setChatContext] = useState(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [errorRetry, setErrorRetry] = useState(null);
   const endRef = useRef(null);
   const sendingRef = useRef(false);
   const restoredForUserRef = useRef(null);
@@ -46,6 +61,30 @@ export default function ChatWidget({ session, onBillingChange }) {
   useEffect(() => {
     onBillingChangeRef.current = onBillingChange;
   }, [onBillingChange]);
+
+  const loadContext = async () => {
+    if (!session?.access_token) {
+      setChatContext(null);
+      return;
+    }
+    try {
+      const res = await fetch(`${API}/chat/context`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setChatContext(data);
+      }
+    } catch {
+      // Ignore silent background context refresh errors
+    }
+  };
+
+  useEffect(() => {
+    if (open && session?.access_token) {
+      loadContext();
+    }
+  }, [open, session?.access_token]);
 
   const storageKey = session?.user?.id ? `cloudnotes_active_ticket_${session.user.id}` : null;
 
@@ -265,28 +304,31 @@ export default function ChatWidget({ session, onBillingChange }) {
   }, [ticketId, session, open, lastMsgId]);
 
 
-  async function send(e, overrideText) {
+  async function send(e, overrideText, retryRequestId = null) {
     if (e && e.preventDefault) e.preventDefault();
     const t = (overrideText || text).trim();
     // State late update hota hai, isliye double-click / double-Enter ko ref se rokte hain
     if (!t || sendingRef.current || !session) return;
     sendingRef.current = true;
+    setErrorRetry(null);
 
-    setText("");
+    if (!overrideText) setText("");
     setSending(true);
 
-    // Is jawab ki bubble ki apni id. Do streams ek saath chalein to bhi
-    // sirf apni hi bubble badlengi (pehle "aakhri message" badalta tha -> text mix hota tha)
-    const localId = crypto.randomUUID();
+    const localId = retryRequestId || crypto.randomUUID();
+    const nowIso = new Date().toISOString();
     const patchBot = (fn) =>
       setMessages((m) => m.map((x) => (x.localId === localId ? { ...fn(x), localId } : x)));
 
     // user ka message + bot ka khali "likh raha hai" message
-    setMessages((m) => [
-      ...m,
-      { from: "you", text: t },
-      { from: "bot", text: "", pending: true, note: "Sending…", localId },
-    ]);
+    setMessages((m) => {
+      const base = retryRequestId ? m.filter((x) => x.localId !== localId) : m;
+      return [
+        ...base,
+        ...(retryRequestId ? [] : [{ from: "you", text: t, createdAt: nowIso }]),
+        { from: "bot", text: "", pending: true, note: "Checking account…", localId, createdAt: nowIso },
+      ];
+    });
 
     try {
       const res = await fetch(`${API}/chat/message`, {
@@ -300,12 +342,14 @@ export default function ChatWidget({ session, onBillingChange }) {
         const msg = res.status === 401
           ? "Your session expired. Please log in again."
           : data.detail || "Something went wrong. Please try again.";
-        patchBot(() => ({ from: "bot", text: msg }));
+        setErrorRetry({ message: t, requestId: localId, error: msg });
+        patchBot(() => ({ from: "bot", text: msg, createdAt: new Date().toISOString() }));
       } else {
         await readStream(res, (ev) => {
           if (ev.type === "ticket") persistTicketId(ev.ticket_id);
           else if (ev.type === "status") patchBot((msg) => ({ ...msg, note: ev.text }));
           else if (ev.type === "token") patchBot((msg) => ({ ...msg, note: null, text: msg.text + ev.text }));
+          else if (ev.type === "card") patchBot((msg) => ({ ...msg, card: ev.card }));
           else if (ev.type === "done") {
             setMessages((m) =>
               m.flatMap((x) => {
@@ -329,6 +373,7 @@ export default function ChatWidget({ session, onBillingChange }) {
             }
             if (ev.ticket_status === "resolved_by_ai") {
               onBillingChangeRef.current?.();
+              loadContext();
             }
           }
         });
@@ -340,10 +385,51 @@ export default function ChatWidget({ session, onBillingChange }) {
             : msg);
       }
     } catch {
-      patchBot(() => ({ from: "bot", text: "Could not reach support. Check your connection and try again." }));
+      setErrorRetry({ message: t, requestId: localId, error: "Could not reach support. Check your connection and try again." });
+      patchBot(() => ({ from: "bot", text: "Could not reach support. Check your connection and try again.", createdAt: new Date().toISOString() }));
     }
     sendingRef.current = false;
     setSending(false);
+  }
+
+  async function handleCardAction(action) {
+    if (!session?.access_token || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await fetch(`${API}/chat/confirm-action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ ticket_id: ticketId, action }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMessages((m) => [
+          ...m,
+          { from: "bot", text: data?.detail || "Action could not be completed right now.", createdAt: new Date().toISOString() },
+        ]);
+      } else {
+        if (data.ticket_id) persistTicketId(data.ticket_id);
+        setMessages((m) => [
+          ...m,
+          {
+            from: "bot",
+            text: data.reply,
+            badge: STATUS_LABEL[data.ticket_status],
+            card: data.card || null,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        onBillingChangeRef.current?.();
+        loadContext();
+      }
+    } catch {
+      setMessages((m) => [
+        ...m,
+        { from: "bot", text: "Connection interrupted while verifying action. Please retry.", createdAt: new Date().toISOString() },
+      ]);
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   const samplePrompts = [
@@ -359,7 +445,7 @@ export default function ChatWidget({ session, onBillingChange }) {
         <div
           role="dialog"
           aria-label="Support chat"
-          className="mb-3 flex h-[34rem] w-[min(25rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all text-[#0F172A]"
+          className="mb-3 flex h-[36rem] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all text-[#0F172A]"
         >
           {/* Branded Header */}
           <div className="bg-[#0F172A] px-4 py-3.5 text-white flex items-center justify-between gap-2">
@@ -374,10 +460,21 @@ export default function ChatWidget({ session, onBillingChange }) {
                 )}
               </div>
               <p className="text-[11px] text-slate-300 mt-0.5 truncate">
-                {session ? "AI assistant & live billing specialists" : "Sign in to chat about your account"}
+                {session ? "AI assistant & live billing specialists" : "Sign in for account-aware support"}
               </p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {session && (
+                <button
+                  type="button"
+                  onClick={() => handleCardAction("request_human")}
+                  disabled={actionBusy}
+                  title="Transfer to a live human specialist"
+                  className="text-[11px] px-2 py-1 rounded-lg bg-[#635BFF] hover:bg-[#5248F5] text-white font-medium transition cursor-pointer disabled:opacity-50"
+                >
+                  Human
+                </button>
+              )}
               {ticketId && (
                 <button
                   type="button"
@@ -386,17 +483,18 @@ export default function ChatWidget({ session, onBillingChange }) {
                     localStorage.setItem("cloudnotes_fresh_chat_on_login", "1");
                     setMessages([GREETING]);
                     setLastMsgId(0);
+                    setErrorRetry(null);
                   }}
                   title="Start a new support conversation"
-                  className="text-[11px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium transition cursor-pointer"
+                  className="text-[11px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium transition cursor-pointer"
                 >
-                  + New Chat
+                  + New
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="text-slate-300 hover:text-white text-sm p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer"
+                className="text-slate-300 hover:text-white text-sm p-1 rounded-lg hover:bg-white/10 transition cursor-pointer"
                 aria-label="Close"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -405,6 +503,54 @@ export default function ChatWidget({ session, onBillingChange }) {
               </button>
             </div>
           </div>
+
+          {/* Authenticated Account Context Strip */}
+          {session && chatContext?.subscription && (
+            <div className="px-4 py-2 bg-white border-b border-[#E2E8F0] flex items-center justify-between gap-2 text-[11px]">
+              <div className="min-w-0 flex items-center gap-2">
+                <span className="font-semibold text-[#0F172A] truncate">
+                  {chatContext.subscription.plan}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full font-semibold text-[10px] border ${
+                    chatContext.subscription.past_due
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : chatContext.subscription.cancel_at_period_end
+                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                      : chatContext.subscription.subscribed
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-slate-100 text-[#64748B] border-[#E2E8F0]"
+                  }`}
+                >
+                  {chatContext.subscription.past_due
+                    ? "Past Due"
+                    : chatContext.subscription.cancel_at_period_end
+                    ? "Scheduled Cancel"
+                    : chatContext.subscription.subscribed
+                    ? "Active"
+                    : "Free"}
+                </span>
+              </div>
+              {chatContext.subscription.payment_recovery_url ? (
+                <a
+                  href={chatContext.subscription.payment_recovery_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[10px] font-semibold px-2.5 py-1 rounded-lg bg-rose-600 text-white hover:bg-rose-700 transition shrink-0"
+                >
+                  Update Payment
+                </a>
+              ) : chatContext.subscription.current_period_end ? (
+                <span className="text-[10px] text-[#64748B] font-mono shrink-0">
+                  {chatContext.subscription.cancel_at_period_end ? "Ends" : "Renews"}{" "}
+                  {new Date(chatContext.subscription.current_period_end * 1000).toLocaleDateString([], {
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </span>
+              ) : null}
+            </div>
+          )}
 
           {/* Conversation Body */}
           <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4 bg-[#F8FAFC]" aria-live="polite">
@@ -467,6 +613,85 @@ export default function ChatWidget({ session, onBillingChange }) {
                       ))}
                   </div>
 
+                  {/* Interactive Structured Card */}
+                  {m.card && (
+                    <div className="mt-2 w-full max-w-[92%] rounded-2xl border border-[#E2E8F0] bg-white p-3.5 shadow-xs space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#0F172A]">{m.card.title}</span>
+                        {m.card.ticket_id && (
+                          <span className="text-[10px] font-mono text-[#635BFF] bg-indigo-50 px-2 py-0.5 rounded-full">
+                            #{m.card.ticket_id}
+                          </span>
+                        )}
+                      </div>
+
+                      {m.card.kind === "reactivation_confirm" && (
+                        <>
+                          <div className="text-[11px] text-[#64748B] space-y-1 bg-[#F8FAFC] p-2.5 rounded-xl border border-[#E2E8F0]">
+                            <p>Plan: <strong className="text-[#0F172A]">{m.card.plan} ({m.card.price})</strong></p>
+                            {m.card.period_end_ts && (
+                              <p>
+                                Scheduled cancel date:{" "}
+                                <strong className="text-amber-700">
+                                  {new Date(m.card.period_end_ts * 1000).toLocaleDateString()}
+                                </strong>
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => handleCardAction("reactivate_subscription")}
+                              className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] text-white text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
+                            >
+                              {actionBusy ? "Updating…" : "Confirm Keep Active"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => handleCardAction("decline_reactivation")}
+                              className="py-1.5 px-2.5 rounded-xl bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-[#64748B] text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
+                            >
+                              Leave Cancelled
+                            </button>
+                          </div>
+                        </>
+                      )}
+
+                      {m.card.kind === "subscription_status" && (
+                        <div className="text-[11px] text-[#64748B] space-y-1 bg-emerald-50/60 p-2.5 rounded-xl border border-emerald-200">
+                          <p>Plan: <strong className="text-[#0F172A]">{m.card.plan} ({m.card.price})</strong></p>
+                          <p>
+                            Verified Status:{" "}
+                            <strong className="text-emerald-700 uppercase font-mono">
+                              {m.card.cancel_at_period_end ? "Scheduled to Cancel" : (m.card.stripe_status || "Active")}
+                            </strong>
+                          </p>
+                          {m.card.period_end_ts && (
+                            <p>
+                              {m.card.cancel_at_period_end ? "Access until:" : "Next billing cycle:"}{" "}
+                              <strong className="text-[#0F172A]">
+                                {new Date(m.card.period_end_ts * 1000).toLocaleDateString()}
+                              </strong>
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {m.card.kind === "refund_status" && (
+                        <div className="text-[11px] text-[#64748B] bg-emerald-50/60 p-2.5 rounded-xl border border-emerald-200 flex items-center justify-between">
+                          <span>Refunded Amount</span>
+                          <strong className="text-emerald-700 font-mono">{m.card.amount}</strong>
+                        </div>
+                      )}
+
+                      {m.card.kind === "handoff_status" && (
+                        <p className="text-[11px] text-[#64748B] leading-relaxed">{m.card.detail}</p>
+                      )}
+                    </div>
+                  )}
+
                   {isUser && timestamp && (
                     <span className="text-[10px] text-[#64748B] font-mono mt-1 mr-1">{timestamp}</span>
                   )}
@@ -482,11 +707,55 @@ export default function ChatWidget({ session, onBillingChange }) {
                 </div>
               );
             })}
+
+            {/* Smart Welcome Category Chips */}
+            {messages.length <= 1 && (
+              <div className="pt-1 space-y-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] px-1">
+                  Quick Support Topics
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {QUICK_CATEGORIES.map((cat) => (
+                    <button
+                      type="button"
+                      key={cat.id}
+                      onClick={() => {
+                        if (!session) return;
+                        if (cat.action && ticketId) {
+                          handleCardAction(cat.action);
+                        } else {
+                          send(null, cat.prompt);
+                        }
+                      }}
+                      disabled={!session || sending}
+                      className="text-left px-3 py-2 rounded-xl bg-white border border-[#E2E8F0] hover:border-[#635BFF] hover:text-[#635BFF] text-[11px] font-medium text-[#0F172A] transition cursor-pointer disabled:opacity-60"
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div ref={endRef} />
           </div>
 
+          {/* Error & Retry Bar (Reuses exact request_id for idempotency) */}
+          {errorRetry && (
+            <div className="px-3.5 py-2 bg-rose-50 border-t border-rose-200 flex items-center justify-between gap-2 text-[11px] text-rose-800">
+              <span className="truncate">{errorRetry.error}</span>
+              <button
+                type="button"
+                onClick={() => send(null, errorRetry.message, errorRetry.requestId)}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {/* Quick Prompt Suggestions */}
-          {messages.length <= 2 && session && (
+          {messages.length > 1 && messages.length <= 2 && session && (
             <div className="px-3 py-2 border-t border-[#E2E8F0] bg-white flex items-center gap-1.5 overflow-x-auto text-[11px]">
               {samplePrompts.map((p, idx) => (
                 <button
@@ -508,7 +777,7 @@ export default function ChatWidget({ session, onBillingChange }) {
               onChange={(e) => setText(e.target.value)}
               disabled={!session || sending}
               aria-label="Message"
-              placeholder={session ? "Ask about billing, plans, or refunds…" : "Sign in to chat with support"}
+              placeholder={session ? "Ask in English, Hindi, or Hinglish…" : "Sign in to chat with support"}
               maxLength={2000}
               className="min-w-0 flex-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-xs text-[#0F172A] placeholder-[#64748B] focus:outline-none focus:border-[#635BFF] focus:bg-white disabled:opacity-60 transition"
             />

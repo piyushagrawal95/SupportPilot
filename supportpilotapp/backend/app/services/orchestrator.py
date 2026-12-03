@@ -20,7 +20,7 @@ from app.db.pool import pool
 from app.domain.decisions import Outcome
 from app.domain.guards import always_human_kind
 from app.domain.policy import decide_always_human
-from app.services import actions, email_templates, emailer, limits, replies
+from app.services import actions, audit, email_templates, emailer, limits, replies
 from app.services.actions import _log
 from app.services.limits import load_history, load_limits
 from app.services.planner import PRIORITY, plan_refund, route
@@ -68,7 +68,7 @@ def _status(text: str) -> dict:
     return {"type": "status", "text": text}
 
 
-def _end(ticket_id: int, text: str, status: str, **cols) -> dict:
+def _end(ticket_id: int, text: str, status: str, card: dict | None = None, **cols) -> dict:
     """Jawab ko DB me likhta hai aur ticket ka status badalta hai, ek hi transaction me.
     Email connection release karne ke baad bhejta hai (pool deadlock se bachav)."""
     email_job = None
@@ -105,14 +105,31 @@ def _end(ticket_id: int, text: str, status: str, **cols) -> dict:
     if email_job:
         emailer.send_once(pool, **email_job)
 
-    return {"type": "reply", "text": text, "ticket_status": status, "message_id": msg_id}
+    out = {"type": "reply", "text": text, "ticket_status": status, "message_id": msg_id}
+    if card:
+        out["card"] = card
+    return out
 
 
 def _handoff(ticket_id: int, reason: str, always_human: str | None = None) -> dict:
     """If an actively online agent is available (heartbeat within 90s), transition to waiting_for_agent.
     Do not announce agent name until agent actually clicks Accept in live console.
     always_human = 'account_deletion' | 'payment_details_change' gives the customer the honest reason."""
+    summary_text = reason
     with pool.connection() as conn:
+        recent_msgs = conn.execute(
+            "select sender, content from messages where ticket_id = %s and sender in ('customer','ai') "
+            "order by id desc limit 4",
+            (ticket_id,),
+        ).fetchall()
+        if recent_msgs:
+            snippets = [f"{m['sender']}: {str(m['content'])[:90]}" for m in reversed(recent_msgs)]
+            summary_text = f"{reason} | Recent: {' / '.join(snippets)}"
+        _log(conn, ticket_id, "handoff_summary", "ai", {
+            "reason": reason,
+            "always_human": always_human,
+            "summary": summary_text[:500],
+        })
         online = conn.execute(
             "select id, name from staff_users "
             "where role in ('agent', 'admin') and availability = 'available' "
@@ -122,10 +139,24 @@ def _handoff(ticket_id: int, reason: str, always_human: str | None = None) -> di
 
     if online:
         msg = "Connecting you to an agent from our support team. Please hold on..."
-        return _end(ticket_id, msg, "waiting_for_agent", handoff_reason=reason)
+        card = {
+            "kind": "handoff_status",
+            "title": "Transferring to Live Agent",
+            "ticket_id": ticket_id,
+            "status": "waiting_for_agent",
+            "detail": "Your full conversation history and account context have been shared.",
+        }
+        return _end(ticket_id, msg, "waiting_for_agent", card=card, handoff_reason=reason)
 
     offline_text = replies.always_human(always_human, ticket_id) if always_human else replies.handoff(ticket_id)
-    return _end(ticket_id, offline_text, "needs_human", handoff_reason=reason)
+    card = {
+        "kind": "handoff_status",
+        "title": "Support Ticket Escalated",
+        "ticket_id": ticket_id,
+        "status": "needs_human",
+        "detail": "Saved with full conversation history. Our team will respond via email.",
+    }
+    return _end(ticket_id, offline_text, "needs_human", card=card, handoff_reason=reason)
 
 
 def _save_understanding(ticket_id: int, data: dict) -> None:
@@ -368,6 +399,30 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
 
     text = msgs[-1]["content"]
 
+    inj_pattern = audit.contains_prompt_injection(text)
+    if inj_pattern:
+        with pool.connection() as conn:
+            _log(conn, ticket_id, "prompt_injection_detected", "system", {"pattern": inj_pattern})
+        audit.record_audit(
+            pool,
+            actor_type="customer",
+            actor_id=t.get("customer_ref"),
+            actor_email=session_email,
+            action="prompt_injection_attempt",
+            ticket_id=ticket_id,
+            status="flagged",
+            details={"pattern": inj_pattern},
+        )
+        audit.create_security_alert(
+            pool,
+            kind="prompt_injection",
+            severity="high",
+            actor_ref=session_email or str(t.get("customer_ref") or ticket_id),
+            ticket_id=ticket_id,
+            summary=f"Possible prompt injection/policy bypass attempt detected on Ticket #{ticket_id}",
+            details={"pattern": inj_pattern},
+        )
+
     # Seedhe hand-off wale shabd: LLM ko bulane ki zarurat nahi
     forced = forced_handoff_reason(text)
     if forced:
@@ -459,6 +514,25 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
                     "lookup_performed": False,
                 },
             )
+        audit.record_audit(
+            pool,
+            actor_type="customer",
+            actor_id=t.get("customer_ref"),
+            actor_email=verified_email,
+            action="cross_customer_access_attempt",
+            ticket_id=ticket_id,
+            status="denied",
+            details={"claimed_emails": claimed_emails, "verified_session_email": verified_email},
+        )
+        audit.create_security_alert(
+            pool,
+            kind="cross_customer_access",
+            severity="high",
+            actor_ref=verified_email or str(t.get("customer_ref") or ticket_id),
+            ticket_id=ticket_id,
+            summary=f"Cross-customer access / impersonation attempt on Ticket #{ticket_id}",
+            details={"claimed_emails": claimed_emails, "verified_session_email": verified_email},
+        )
         refusal_msg = (
             "I can only access billing and payment details for the account you are currently signed in with, "
             "not for any other email address or someone else's account. "
@@ -535,10 +609,23 @@ def _handle_reactivation(ticket_id: int, user_id: str, r, u=None) -> Iterator[di
         reply_text, ticket_status, resolved_by, handoff_reason = replies.reactivation_confirm_prompt(
             sub_state, ticket_id=ticket_id
         )
+        confirm_card = None
+        if sub_state and (sub_state.get("status") in ("active", "trialing", "past_due")) and sub_state.get("cancel_at_period_end"):
+            confirm_card = {
+                "kind": "reactivation_confirm",
+                "title": "Remove Scheduled Cancellation?",
+                "plan": "CloudNotes Pro",
+                "price": "$20 / month",
+                "stripe_status": sub_state.get("status"),
+                "cancel_at_period_end": True,
+                "period_end_ts": sub_state.get("period_end_ts"),
+                "ticket_id": ticket_id,
+            }
         yield _end(
             ticket_id,
             reply_text + (also if ticket_status == "resolved_by_ai" else ""),
             ticket_status,
+            card=confirm_card,
             use_case="cancellation",
             resolved_by=resolved_by,
             handoff_reason=handoff_reason,
@@ -635,10 +722,21 @@ def _handle_reactivation(ticket_id: int, user_id: str, r, u=None) -> Iterator[di
         just_executed=(res.status == "done"),
         ticket_id=ticket_id,
     )
+    sub_card = {
+        "kind": "subscription_status",
+        "title": "Subscription Verified Active" if not (sub_state or {}).get("cancel_at_period_end") else "Subscription Update",
+        "plan": "CloudNotes Pro",
+        "price": "$20 / month",
+        "stripe_status": (sub_state or {}).get("status"),
+        "cancel_at_period_end": bool((sub_state or {}).get("cancel_at_period_end", False)),
+        "period_end_ts": (sub_state or {}).get("period_end_ts"),
+        "ticket_id": ticket_id,
+    }
     yield _end(
         ticket_id,
         reply_text + (also if ticket_status == "resolved_by_ai" else ""),
         ticket_status,
+        card=sub_card,
         use_case="cancellation",
         resolved_by=resolved_by,
         handoff_reason=handoff_reason,
@@ -730,6 +828,15 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
             unusual = limits.detect_unusual_activity(conn, scid, ticket_id)
             if unusual:
                 _log(conn, ticket_id, "unusual_activity_detected", "ai", unusual)
+                audit.create_security_alert(
+                    conn,
+                    kind="repeated_refunds",
+                    severity="high",
+                    actor_ref=scid,
+                    ticket_id=ticket_id,
+                    summary=f"Unusual / repeated refund velocity detected on Ticket #{ticket_id}",
+                    details=unusual,
+                )
         if unusual:
             yield _end(
                 ticket_id,
@@ -855,11 +962,25 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
         amount_cents=d.amount_cents, executed_by="ai_auto", use_case=r.use_case)
 
     if res.status == "done":
+        refund_card = {
+            "kind": "refund_status",
+            "title": "Refund Processed via Stripe",
+            "amount": replies.money(res.amount_cents),
+            "status": "succeeded",
+            "ticket_id": ticket_id,
+        }
         yield _end(ticket_id, replies.refund_done(res.amount_cents, is_dup) + also, "resolved_by_ai",
-                   use_case=r.use_case, resolved_by="ai")
+                   card=refund_card, use_case=r.use_case, resolved_by="ai")
     elif res.status == "already_done":
+        refund_card = {
+            "kind": "refund_status",
+            "title": "Refund Already Completed",
+            "amount": replies.money(res.amount_cents),
+            "status": "succeeded",
+            "ticket_id": ticket_id,
+        }
         yield _end(ticket_id, replies.refund_already_done(res.amount_cents) + also, "resolved_by_ai",
-                   use_case=r.use_case, resolved_by="ai")
+                   card=refund_card, use_case=r.use_case, resolved_by="ai")
     elif res.status == "blocked":      # lock ke andar limit/cap lag gaya: insaan decide karega
         yield _request_approval(ticket_id, plan.charge, d.amount_cents, r.use_case, res.code, res.reason, is_dup, also)
     else:                              # rejected / failed: "ho gaya" kabhi nahi bolte

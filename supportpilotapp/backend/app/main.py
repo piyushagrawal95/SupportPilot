@@ -13,6 +13,7 @@ from app.api import (
     live,
     overview,
     performance,
+    security_ops,
     settings as settings_api,
     test_suite,
     tickets,
@@ -72,6 +73,70 @@ async def lifespan(app: FastAPI):
         """)
         conn.execute("alter table stripe_events add column if not exists status text not null default 'pending';")
         conn.execute("alter table stripe_events add column if not exists last_error text;")
+        conn.execute("alter table staff_users add column if not exists session_version int not null default 1;")
+        conn.execute("alter table staff_users add column if not exists mfa_enabled boolean not null default false;")
+        conn.execute("alter table staff_users add column if not exists mfa_secret text;")
+        conn.execute("alter table staff_users add column if not exists mfa_recovery_hashes jsonb not null default '[]'::jsonb;")
+        conn.execute("""
+            create table if not exists staff_sessions (
+                id bigserial primary key,
+                staff_user_id bigint not null references staff_users(id) on delete cascade,
+                refresh_token_hash text not null unique,
+                user_agent text,
+                ip_address text,
+                expires_at timestamptz not null,
+                revoked_at timestamptz,
+                created_at timestamptz not null default now()
+            );
+        """)
+        conn.execute("create index if not exists idx_staff_sessions_user on staff_sessions(staff_user_id, revoked_at);")
+        conn.execute("""
+            create table if not exists login_attempts (
+                id bigserial primary key,
+                rate_key text not null,
+                email text,
+                ip_address text,
+                success boolean not null default false,
+                created_at timestamptz not null default now()
+            );
+        """)
+        conn.execute("create index if not exists idx_login_attempts_key_time on login_attempts(rate_key, created_at desc);")
+        conn.execute("""
+            create table if not exists audit_logs (
+                id bigserial primary key,
+                actor_type text not null,
+                actor_id text,
+                actor_role text,
+                actor_email text,
+                action text not null,
+                target_type text,
+                target_id text,
+                ticket_id bigint,
+                status text not null default 'ok',
+                ip_address text,
+                request_id text,
+                details jsonb not null default '{}'::jsonb,
+                created_at timestamptz not null default now()
+            );
+        """)
+        conn.execute("create index if not exists idx_audit_logs_created on audit_logs(created_at desc);")
+        conn.execute("""
+            create table if not exists security_alerts (
+                id bigserial primary key,
+                kind text not null,
+                severity text not null default 'medium',
+                actor_ref text,
+                ticket_id bigint,
+                summary text not null,
+                details jsonb not null default '{}'::jsonb,
+                status text not null default 'open',
+                reviewed_by bigint references staff_users(id),
+                reviewed_at timestamptz,
+                resolution_note text,
+                created_at timestamptz not null default now()
+            );
+        """)
+        conn.execute("create index if not exists idx_security_alerts_status_time on security_alerts(status, created_at desc);")
     sched_task = start_background_scheduler(pool)
     yield
     stop_background_scheduler(sched_task)
@@ -117,6 +182,7 @@ app.include_router(settings_api.router, prefix="/api")
 app.include_router(users.router, prefix="/api")
 app.include_router(test_suite.router, prefix="/api")
 app.include_router(decision_log.router, prefix="/api")
+app.include_router(security_ops.router, prefix="/api")
 
 @app.get("/health")
 def health():

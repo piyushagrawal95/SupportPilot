@@ -8,12 +8,14 @@ import PasswordInput from "../components/PasswordInput";
 import { checkPasswordRules } from "../utils/passwordRules";
 
 export default function LoginView() {
-  const { login, registerStaff } = useAuth();
+  const { login, verifyMfaLogin, registerStaff } = useAuth();
   const [mode, setMode] = useState("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [mfaChallenge, setMfaChallenge] = useState(null); // { mfaToken, email }
+  const [mfaCode, setMfaCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -27,7 +29,9 @@ export default function LoginView() {
     setBusy(true);
     setError(null);
     try {
-      if (mode === "signup") {
+      if (mfaChallenge) {
+        await verifyMfaLogin(mfaChallenge.mfaToken, mfaCode.trim());
+      } else if (mode === "signup") {
         if (!name.trim() || name.trim().length < 2) {
           throw new Error("Please enter your full name (at least 2 characters).");
         }
@@ -41,7 +45,11 @@ export default function LoginView() {
         }
         await registerStaff(name.trim(), email.trim(), password);
       } else {
-        await login(email, password);
+        const res = await login(email, password);
+        if (res?.mfaRequired) {
+          setMfaChallenge({ mfaToken: res.mfaToken, email });
+          setMfaCode("");
+        }
       }
     } catch (err) {
       setError(err.message || "Authentication failed. Please check your credentials.");
@@ -124,94 +132,149 @@ export default function LoginView() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === "signup" && (
-              <div>
-                <label className="block text-xs font-medium text-[#111827] mb-1.5">Full Name</label>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Priya Sharma"
-                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
-                  />
+            {mfaChallenge ? (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-[#111827] space-y-1">
+                  <div className="font-semibold flex items-center gap-1.5 text-[#635BFF]">
+                    <Shield className="h-4 w-4" />
+                    <span>Two-Factor Authentication Required</span>
+                  </div>
+                  <p className="text-[#64748B]">
+                    Enter the 6-digit code from your authenticator app or a one-time recovery code for{" "}
+                    <strong className="text-[#111827]">{mfaChallenge.email}</strong>.
+                  </p>
                 </div>
-              </div>
-            )}
 
-            <div>
-              <label className="block text-xs font-medium text-[#111827] mb-1.5">
-                {mode === "signup" ? "Work Email address" : "Email address"}
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@company.com"
-                  className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
-                />
-              </div>
-            </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#111827] mb-1.5">Authenticator Code</label>
+                  <div className="relative">
+                    <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      placeholder="123456 or A1B2-C3D4"
+                      className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl pl-9 pr-3.5 py-2.5 text-sm font-mono text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
+                    />
+                  </div>
+                </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-medium text-[#111827]">Password</label>
-                {mode === "signin" && (
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setForgotOpen(true)}
-                    className="text-xs text-[#635BFF] hover:text-[#5248F5] font-medium hover:underline"
+                    onClick={() => {
+                      setMfaChallenge(null);
+                      setMfaCode("");
+                      setError(null);
+                    }}
+                    className="text-xs text-[#64748B] hover:text-[#111827] font-medium cursor-pointer"
                   >
-                    Forgot password?
+                    ← Back to login
                   </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="py-2.5 px-5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] font-semibold text-white text-sm transition disabled:opacity-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <span>{busy ? "Verifying…" : "Verify & Sign In"}</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {mode === "signup" && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#111827] mb-1.5">Full Name</label>
+                    <div className="relative">
+                      <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
+                      <input
+                        type="text"
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="e.g. Priya Sharma"
+                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
+                      />
+                    </div>
+                  </div>
                 )}
-              </div>
-              <PasswordInput
-                required
-                leftIcon={Lock}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
-              />
-              {mode === "signup" && <PasswordChecklist password={password} />}
-            </div>
 
-            {mode === "signup" && (
-              <div>
-                <label className="block text-xs font-medium text-[#111827] mb-1.5">Confirm Password</label>
-                <PasswordInput
-                  required
-                  leftIcon={KeyRound}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                    {mode === "signup" ? "Work Email address" : "Email address"}
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@company.com"
+                      className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-medium text-[#111827]">Password</label>
+                    {mode === "signin" && (
+                      <button
+                        type="button"
+                        onClick={() => setForgotOpen(true)}
+                        className="text-xs text-[#635BFF] hover:text-[#5248F5] font-medium hover:underline"
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <PasswordInput
+                    required
+                    leftIcon={Lock}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
+                  />
+                  {mode === "signup" && <PasswordChecklist password={password} />}
+                </div>
+
+                {mode === "signup" && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#111827] mb-1.5">Confirm Password</label>
+                    <PasswordInput
+                      required
+                      leftIcon={KeyRound}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition"
+                    />
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] font-semibold text-white text-sm transition shadow-sm shadow-[#635BFF]/20 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>
+                    {busy
+                      ? mode === "signup"
+                        ? "Creating account…"
+                        : "Signing in…"
+                      : mode === "signup"
+                      ? "Create Agent Account"
+                      : "Sign In"}
+                  </span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </>
             )}
-
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] font-semibold text-white text-sm transition shadow-sm shadow-[#635BFF]/20 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <span>
-                {busy
-                  ? mode === "signup"
-                    ? "Creating account…"
-                    : "Signing in…"
-                  : mode === "signup"
-                  ? "Create Agent Account"
-                  : "Sign In"}
-              </span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
           </form>
         </div>
 

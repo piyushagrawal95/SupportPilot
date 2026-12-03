@@ -134,3 +134,41 @@ def get_billing_status(user=Depends(current_user)):
         "past_due": False,
         "cancel_at_period_end": False,
     }
+
+
+@router.get("/billing/summary")
+def get_billing_summary(user=Depends(current_user)):
+    """Returns real masked Stripe billing details: subscription, latest invoices, failed invoice URL if past_due."""
+    status_info = get_billing_status(user)
+    with pool.connection() as conn:
+        row = conn.execute(
+            "select stripe_customer_id from customers where cloudnotes_user_id = %s::uuid",
+            (user["id"],),
+        ).fetchone()
+    if not row or not row["stripe_customer_id"]:
+        return {**status_info, "recent_invoices": [], "payment_recovery_url": None}
+
+    cust_id = row["stripe_customer_id"]
+    recent_invoices = []
+    recovery_url = None
+    try:
+        invs = stripe.Invoice.list(customer=cust_id, limit=5)
+        for inv in (invs.data or []):
+            st = getattr(inv, "status", None)
+            hosted = getattr(inv, "hosted_invoice_url", None)
+            if st in ("open", "uncollectible") and hosted and not recovery_url:
+                recovery_url = hosted
+            recent_invoices.append({
+                "id": getattr(inv, "id", None),
+                "amount_cents": getattr(inv, "amount_due", 0) or getattr(inv, "amount_paid", 0) or 0,
+                "status": st,
+                "created": getattr(inv, "created", None),
+                "hosted_url": hosted,
+            })
+    except stripe.StripeError:
+        pass
+    return {
+        **status_info,
+        "recent_invoices": recent_invoices,
+        "payment_recovery_url": recovery_url,
+    }

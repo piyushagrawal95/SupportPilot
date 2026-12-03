@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.auth import current_user
+from app.billing import get_billing_summary
 from app.config import settings
 from app.db import pool
 
@@ -204,3 +205,59 @@ async def poll_messages(ticket_id: int, after_id: int = 0, user=Depends(current_
         except httpx.HTTPError:
             pass
     return {"ticket_id": ticket_id, "messages": []}
+
+
+class ChatConfirmIn(BaseModel):
+    ticket_id: int | None = Field(default=None, gt=0)
+    action: str = Field(min_length=2, max_length=64)
+
+
+@router.get("/context")
+async def get_chat_context(user=Depends(current_user)):
+    """Returns backend-authorized billing, active ticket, and pending approval context for Smart Welcome & Cards."""
+    billing_info = get_billing_summary(user)
+    sp_ctx = {"customer_linked": False, "recent_tickets": [], "pending_approvals": []}
+    async with httpx.AsyncClient(timeout=10) as client:
+        try:
+            r = await client.get(
+                f"{settings.supportpilot_url.rstrip('/')}/chat/customer-context",
+                params={"user_id": str(user["id"])},
+                headers={"X-Internal-Key": settings.supportpilot_key},
+            )
+            if r.status_code == 200:
+                sp_ctx = r.json()
+        except httpx.HTTPError:
+            pass
+    return {
+        "user": {"email": user.get("email")},
+        "subscription": billing_info,
+        "recent_tickets": sp_ctx.get("recent_tickets", []),
+        "pending_approvals": sp_ctx.get("pending_approvals", []),
+    }
+
+
+@router.post("/confirm-action")
+async def confirm_chat_action(body: ChatConfirmIn, user=Depends(current_user)):
+    """Routes interactive confirmation card clicks through protected SupportPilot backend services."""
+    payload = {
+        "user_id": str(user["id"]),
+        "user_email": user.get("email"),
+        "ticket_id": body.ticket_id,
+        "action": body.action,
+    }
+    async with httpx.AsyncClient(timeout=20) as client:
+        try:
+            r = await client.post(
+                f"{settings.supportpilot_url.rstrip('/')}/chat/confirm-action",
+                json=payload,
+                headers={"X-Internal-Key": settings.supportpilot_key},
+            )
+        except httpx.HTTPError:
+            raise HTTPException(status_code=503, detail="Support service unavailable right now. Please try again.")
+        if r.status_code >= 400:
+            try:
+                detail = r.json().get("detail", "Action could not be completed")
+            except Exception:
+                detail = "Action could not be completed"
+            raise HTTPException(status_code=r.status_code, detail=detail)
+        return r.json()

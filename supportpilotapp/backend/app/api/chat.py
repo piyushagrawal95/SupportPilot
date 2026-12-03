@@ -162,6 +162,8 @@ def send_message(body: ChatIn):
                     for w in _words(event["text"]):
                         yield _sse({"type": "token", "text": w})
                         time.sleep(WORD_DELAY)
+                    if event.get("card"):
+                        yield _sse({"type": "card", "card": event["card"]})
                     yield _sse({"type": "done", "ticket_status": event["ticket_status"], "message_id": reply_msg_id})
                 else:
                     if event["type"] == "done":
@@ -182,3 +184,132 @@ def send_message(body: ChatIn):
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+class ConfirmActionIn(BaseModel):
+    user_id: UUID
+    user_email: str | None = None
+    ticket_id: int | None = None
+    action: str = Field(min_length=2, max_length=64)  # reactivate_subscription | cancel_period_end | request_human | decline_reactivation
+
+
+@router.get("/customer-context")
+def get_customer_context(user_id: UUID):
+    """Returns authenticated customer's ticket, pending approval, and Stripe billing summary for context-aware chat."""
+    uid = str(user_id)
+    with pool.connection() as conn:
+        cust = conn.execute(
+            "select id, email, stripe_customer_id from customers where cloudnotes_user_id = %s::uuid",
+            (uid,),
+        ).fetchone()
+        recent_tickets = conn.execute(
+            """
+            select id, status, use_case, handoff_reason, created_at, updated_at
+            from tickets
+            where customer_ref = %s
+            order by updated_at desc, id desc
+            limit 5
+            """,
+            (uid,),
+        ).fetchall()
+        pending_approvals = conn.execute(
+            """
+            select ap.id, ap.ticket_id, ap.action_type, ap.amount_cents, ap.status, ap.created_at
+            from approvals ap
+            join tickets t on t.id = ap.ticket_id
+            where t.customer_ref = %s and ap.status = 'pending'
+            order by ap.created_at desc
+            limit 5
+            """,
+            (uid,),
+        ).fetchall()
+    return {
+        "customer_linked": bool(cust and cust.get("stripe_customer_id")),
+        "recent_tickets": [dict(r) for r in recent_tickets],
+        "pending_approvals": [dict(a) for a in pending_approvals],
+    }
+
+
+@router.post("/confirm-action")
+def confirm_chat_action(body: ConfirmActionIn):
+    """Executes an explicit interactive card action through protected backend services (never LLM)."""
+    uid = str(body.user_id)
+    with pool.connection() as conn:
+        ticket = _find_or_create_ticket(conn, uid, body.ticket_id)
+        ticket_id = ticket["id"]
+        cust = conn.execute(
+            "select stripe_customer_id from customers where cloudnotes_user_id = %s::uuid",
+            (uid,),
+        ).fetchone()
+        scid = cust["stripe_customer_id"] if cust else None
+
+    if body.action == "decline_reactivation":
+        reply = orchestrator._end(
+            ticket_id,
+            "Got it — your scheduled cancellation remains unchanged, and you will keep full access until the end of your current billing period.",
+            "resolved_by_ai",
+            use_case="cancellation",
+            resolved_by="ai",
+        )
+        return {"ok": True, "ticket_id": ticket_id, "ticket_status": reply["ticket_status"], "reply": reply["text"], "message_id": reply["message_id"]}
+
+    if body.action == "request_human":
+        reply = orchestrator._handoff(ticket_id, "customer requested human specialist from chat widget")
+        return {
+            "ok": True,
+            "ticket_id": ticket_id,
+            "ticket_status": reply["ticket_status"],
+            "reply": reply["text"],
+            "message_id": reply["message_id"],
+            "card": reply.get("card"),
+        }
+
+    if body.action == "reactivate_subscription":
+        if not scid:
+            reply = orchestrator._end(ticket_id, orchestrator.replies.not_linked(), "open", use_case="cancellation")
+            return {"ok": False, "ticket_id": ticket_id, "ticket_status": reply["ticket_status"], "reply": reply["text"]}
+        from app.services import actions
+        res = actions.execute_reactivation(pool, ticket_id=ticket_id, stripe_customer_id=scid, executed_by="ai_auto")
+        if res.status == "blocked":
+            reply = orchestrator._request_approval(
+                ticket_id, None, 0, "cancellation", res.code, res.reason, False, "",
+                action_type="cancel_subscription", mode="reactivate",
+            )
+            return {"ok": True, "ticket_id": ticket_id, "ticket_status": reply["ticket_status"], "reply": reply["text"], "message_id": reply["message_id"]}
+        if res.status not in ("done", "already_done"):
+            reply = orchestrator._end(
+                ticket_id,
+                f"We couldn't update your subscription right now ({res.reason}). I've transferred this to our support team to assist you directly.",
+                "needs_human",
+                use_case="cancellation",
+                handoff_reason=f"reactivation {res.status}: {res.reason}",
+            )
+            return {"ok": False, "ticket_id": ticket_id, "ticket_status": reply["ticket_status"], "reply": reply["text"], "message_id": reply["message_id"]}
+        sub_state = actions.verify_subscription_state(scid, subscription_id=res.stripe_ref)
+        reply_text, t_status, resolved_by, h_reason = orchestrator.replies.reactivation_reply_from_state(
+            sub_state, just_executed=(res.status == "done"), ticket_id=ticket_id
+        )
+        card = {
+            "kind": "subscription_status",
+            "title": "Subscription Verified Active" if not (sub_state or {}).get("cancel_at_period_end") else "Subscription Status",
+            "plan": "CloudNotes Pro",
+            "price": "$20 / month",
+            "stripe_status": (sub_state or {}).get("status"),
+            "cancel_at_period_end": bool((sub_state or {}).get("cancel_at_period_end", False)),
+            "period_end_ts": (sub_state or {}).get("period_end_ts"),
+            "ticket_id": ticket_id,
+        }
+        reply = orchestrator._end(
+            ticket_id, reply_text, t_status, card=card,
+            use_case="cancellation", resolved_by=resolved_by, handoff_reason=h_reason,
+        )
+        return {
+            "ok": True,
+            "ticket_id": ticket_id,
+            "ticket_status": reply["ticket_status"],
+            "reply": reply["text"],
+            "message_id": reply["message_id"],
+            "card": card,
+        }
+
+    raise HTTPException(status_code=400, detail="Unsupported confirmation action")

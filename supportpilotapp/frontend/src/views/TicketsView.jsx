@@ -15,6 +15,7 @@ export default function TicketsView({ onSelectTicket }) {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
   const [useCaseFilter, setUseCaseFilter] = useState("all");
+  const [agentFilter, setAgentFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState("created_at"); // id | created_at | status
   const [sortDir, setSortDir] = useState("desc");
@@ -57,8 +58,21 @@ export default function TicketsView({ onSelectTicket }) {
     setPage(1);
   };
 
+  const agentNames = useMemo(() => {
+    const names = new Set();
+    tickets.forEach((t) => {
+      if (t.agent_name) names.add(t.agent_name);
+    });
+    return Array.from(names).sort();
+  }, [tickets]);
+
   const sortedTickets = useMemo(() => {
-    const copy = [...tickets];
+    const filtered = tickets.filter((t) => {
+      if (agentFilter === "unassigned") return !t.assigned_agent_id;
+      if (agentFilter !== "all") return t.agent_name === agentFilter;
+      return true;
+    });
+    const copy = [...filtered];
     copy.sort((a, b) => {
       let av = a[sortBy];
       let bv = b[sortBy];
@@ -71,7 +85,7 @@ export default function TicketsView({ onSelectTicket }) {
       return 0;
     });
     return copy;
-  }, [tickets, sortBy, sortDir]);
+  }, [tickets, agentFilter, sortBy, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(sortedTickets.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -132,6 +146,24 @@ export default function TicketsView({ onSelectTicket }) {
             <option value="cancellation">Cancellation / Reactivation</option>
             <option value="failed_payment">Failed Payment</option>
             <option value="dispute">Dispute</option>
+          </select>
+
+          <select
+            value={agentFilter}
+            onChange={(e) => {
+              setAgentFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by assigned agent"
+            className="bg-white border border-[#E2E8F0] rounded-xl px-3 py-2 text-xs text-[#111827] focus:outline-none focus:border-[#635BFF] shadow-2xs"
+          >
+            <option value="all">All Assignees</option>
+            <option value="unassigned">Unassigned</option>
+            {agentNames.map((n) => (
+              <option key={n} value={n}>
+                Agent: {n}
+              </option>
+            ))}
           </select>
 
           <button
