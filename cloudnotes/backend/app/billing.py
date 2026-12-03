@@ -41,9 +41,14 @@ def create_checkout(user=Depends(current_user)):
     try:
         customer_id = get_or_create_stripe_customer(user)
 
-        active = stripe.Subscription.list(customer=customer_id, status="active", limit=1)
-        if active.data:
-            raise HTTPException(status_code=409, detail="You already have an active subscription")
+        # A second subscription means being charged twice (the exact thing support has to undo).
+        # "past_due" and "trialing" are still live subscriptions, so they block a new checkout too.
+        for live_status in ("active", "trialing", "past_due"):
+            if stripe.Subscription.list(customer=customer_id, status=live_status, limit=1).data:
+                raise HTTPException(
+                    status_code=409,
+                    detail="You already have a subscription. If a payment failed, please update your card instead of subscribing again.",
+                )
 
         session = stripe.checkout.Session.create(
             mode="subscription",

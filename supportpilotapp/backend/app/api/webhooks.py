@@ -38,6 +38,62 @@ def _resolve_customer_for_charge(conn, charge_id: str | None) -> str | None:
     # so process_event rolls back and Stripe retries the webhook.
 
 
+def _is_our_own_refund(conn, etype: str, obj: dict, charge_id: str | None, amount_cents: int) -> int | None:
+    """Stripe tells us about EVERY refund, including the ones SupportPilot just made itself.
+    Two things can make our own refund look 'external':
+      1. the webhook can arrive before our 'done' row is committed (the row is still 'pending');
+      2. newer Stripe API versions do not embed the refund id in charge.refunded.
+    Returns the ticket id of our own action when this event is ours, else None.
+    Without this, every AI refund would also create a bogus 'external refund' ticket and trip the
+    unusual-activity check on the customer's next request."""
+    if not charge_id:
+        return None
+    mine = conn.execute(
+        "select coalesce(sum(amount_cents) filter (where status in ('done','pending')), 0) as total, "
+        "       max(ticket_id) as ticket_id, "
+        "       bool_or(status = 'pending' and created_at > now() - interval '10 minutes' and amount_cents = %s) as pending_match "
+        "from actions where type = 'refund' and stripe_charge_id = %s "
+        "and executed_by in ('ai_auto', 'ai_after_approval')",
+        (amount_cents, charge_id),
+    ).fetchone()
+    if not mine or mine.get("ticket_id") is None:
+        return None
+    if mine.get("pending_match"):
+        return mine["ticket_id"]
+    if etype == "charge.refunded":
+        refunded_total = obj.get("amount_refunded") or 0
+        if refunded_total > 0 and int(mine["total"] or 0) >= refunded_total:
+            return mine["ticket_id"]
+    return None
+
+
+def _stale_pending_refund_approvals(conn, charge_id: str | None, reason: str, event_ref: str | None) -> None:
+    """A pending refund approval for a charge that has since been disputed must never be approvable."""
+    if not charge_id:
+        return
+    rows = conn.execute(
+        "update approvals set status = 'stale', decision_reason = %s, decided_at = now() "
+        "where stripe_charge_id = %s and action_type = 'refund' and status = 'pending' "
+        "returning id, ticket_id, evidence",
+        (reason, charge_id),
+    ).fetchall()
+    for sa in rows:
+        tids = [sa["ticket_id"]] + [
+            int(x) for x in ((sa.get("evidence") or {}).get("linked_ticket_ids") or [])
+            if int(x) != sa["ticket_id"]
+        ]
+        for tid in tids:
+            conn.execute(
+                "update tickets set status = 'needs_human', handoff_reason = %s, updated_at = now() "
+                "where id = %s and status = 'waiting_for_approval'",
+                (reason, tid),
+            )
+            conn.execute(
+                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_marked_stale', 'system', %s)",
+                (tid, Jsonb({"approval_id": sa["id"], "reason": reason, "event_ref": event_ref})),
+            )
+
+
 def handle_event(conn, event, pending_emails: list[dict] | None = None) -> int | None:
     """Event ke hisab se ticket banayenge aur automatic actions execute karenge."""
     etype = event["type"]
@@ -102,6 +158,14 @@ def handle_event(conn, event, pending_emails: list[dict] | None = None) -> int |
                 (existing_act["ticket_id"], Jsonb({"event_id": event["id"], "refund_id": refund_id, "amount_cents": amount_cents})),
             )
             return existing_act["ticket_id"]
+
+        own_ticket = _is_our_own_refund(conn, etype, obj, charge_id, amount_cents)
+        if own_ticket is not None:
+            conn.execute(
+                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'stripe_refund_confirmed', 'system', %s)",
+                (own_ticket, Jsonb({"event_id": event["id"], "refund_id": refund_id, "amount_cents": amount_cents})),
+            )
+            return own_ticket
 
         # If a pending approval exists for this charge, mark it stale so it cannot be approved twice
         if charge_id:
@@ -184,11 +248,22 @@ def handle_event(conn, event, pending_emails: list[dict] | None = None) -> int |
     initial_status = "needs_human"
     failed_payment_decision = None
     auto_ok = False
+    already_paid = False
     if use_case == "failed_payment":
+        # Events can arrive out of order: if 'invoice.paid' for this very invoice was already processed,
+        # this 'payment_failed' is old news. Never email the customer to fix a payment that already succeeded.
+        already_paid = conn.execute(
+            "select 1 from stripe_events where processed_at is not null "
+            "and type in ('invoice.paid', 'invoice.payment_succeeded') "
+            "and payload->'data'->'object'->>'id' = %s limit 1",
+            (stripe_ref,),
+        ).fetchone() is not None
         lim = limits.load_limits(conn, "failed_payment")
         failed_payment_decision = decide_failed_payment_link(lim)
-        auto_ok = failed_payment_decision.outcome == Outcome.ALLOW
-        if auto_ok:
+        auto_ok = failed_payment_decision.outcome == Outcome.ALLOW and not already_paid
+        if already_paid:
+            initial_status = "closed"
+        elif auto_ok:
             initial_status = "waiting_for_customer"
 
     ticket = conn.execute(
@@ -219,7 +294,12 @@ def handle_event(conn, event, pending_emails: list[dict] | None = None) -> int |
     )
 
     if use_case == "failed_payment" and is_new:
-        if not auto_ok:
+        if already_paid:
+            conn.execute(
+                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'stale_event_ignored', 'system', %s)",
+                (ticket_id, Jsonb({"event_id": event["id"], "reason": "invoice was already paid before this failure event arrived"})),
+            )
+        elif not auto_ok:
             # Kill switch / watching mode / auto_mode['failed_payment']=False -> hold for human review, do NOT send auto email/action
             conn.execute(
                 "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'action_blocked', 'ai', %s)",
@@ -326,6 +406,7 @@ def handle_event(conn, event, pending_emails: list[dict] | None = None) -> int |
             "past_support_interactions": [dict(r) for r in past_tickets],
             "evidence_status": "Complete account usage and transaction evidence compiled for staff dispute submission",
         }
+        _stale_pending_refund_approvals(conn, obj.get("charge"), "Charge is under dispute; refund approval cancelled", dispute_id)
         conn.execute(
             "update tickets set ai_understanding = %s, updated_at = now() where id = %s",
             (_jsonb(evidence_summary), ticket_id),

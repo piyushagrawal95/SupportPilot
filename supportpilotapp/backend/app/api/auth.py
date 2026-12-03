@@ -20,6 +20,9 @@ PBKDF2_ITERATIONS = 600000
 
 _LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
 _LOGIN_LOCK = threading.Lock()
+_RESET_REQUESTS: dict[str, list[float]] = defaultdict(list)   # forgot-password throttle (per email)
+_RESET_MAX = 3
+_RESET_WINDOW_SECONDS = 900
 _MAX_LOGIN_ATTEMPTS = 5
 _LOGIN_WINDOW_SECONDS = 300  # 5 minutes lockout window
 
@@ -90,6 +93,11 @@ def verify_password(stored: str | None, provided: str) -> bool:
     except Exception:
         return False
 
+# Used when the email does not exist, so a wrong email costs the same time as a wrong password
+# (otherwise response time tells an attacker which staff emails are real).
+_DUMMY_HASH = hash_password("not-a-real-password-for-timing-only")
+
+
 @router.post("/login")
 def login(req: LoginRequest, request: Request):
     email = req.email.strip().lower()
@@ -113,7 +121,8 @@ def login(req: LoginRequest, request: Request):
             (email,),
         ).fetchone()
 
-        if not user or not verify_password(user["password_hash"], req.password):
+        password_ok = verify_password(user["password_hash"] if user else _DUMMY_HASH, req.password)
+        if not user or not password_ok:
             with _LOGIN_LOCK:
                 _LOGIN_ATTEMPTS[rate_key].append(time.time())
             raise HTTPException(
@@ -361,6 +370,21 @@ def set_availability(req: AvailabilityRequest, current_user: dict = Depends(get_
 @router.post("/forgot-password")
 def forgot_password(req: ForgotPasswordRequest):
     email = req.email.strip().lower()
+    generic = {"ok": True, "message": "If this email is registered, a password reset link has been dispatched."}
+
+    # At most 3 reset emails per address per 15 minutes, so the form cannot be used to spam a colleague.
+    now_ts = time.time()
+    with _LOGIN_LOCK:
+        if len(_RESET_REQUESTS) > 5000:
+            _RESET_REQUESTS.clear()
+        recent = [t for t in _RESET_REQUESTS[email] if now_ts - t < _RESET_WINDOW_SECONDS]
+        throttled = len(recent) >= _RESET_MAX
+        if not throttled:
+            recent.append(now_ts)
+        _RESET_REQUESTS[email] = recent
+    if throttled:
+        return generic
+
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     email_job = None

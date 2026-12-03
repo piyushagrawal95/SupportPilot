@@ -22,7 +22,7 @@ def test_entire_suite_pass_rate():
         res = _run_single_test(tc)
         if res["passed"]:
             passed += 1
-    assert passed == len(TEST_CASES) == 30
+    assert passed == len(TEST_CASES) == 33
 
 
 def test_real_llm_mode_fails_on_llm_error(mocker):

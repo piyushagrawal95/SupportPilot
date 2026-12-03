@@ -167,6 +167,10 @@ def execute_refund(pool, *, ticket_id: int, stripe_customer_id: str, charge_id: 
                 problem = "Charge does not belong to this customer"
             elif charge.get("status") != "succeeded" or not charge.get("paid", False):
                 problem = "Charge was not successful"
+            elif charge.get("disputed"):
+                # Refunding a charge that is already in a chargeback means losing the money twice.
+                # Policy: disputes are always a human, never automatic.
+                problem = "This charge is under dispute, so only a person may handle it"
             elif amount_cents > charge["amount"] - charge.get("amount_refunded", 0):
                 problem = "Amount is more than what is still refundable on this charge"
             if problem:

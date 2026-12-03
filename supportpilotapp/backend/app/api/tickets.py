@@ -4,6 +4,12 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from app.core.security import require_internal_or_staff, require_internal_or_admin
 from app.db.pool import pool
+from app.services import emailer
+
+# A person may only move a ticket between these. 'resolved_by_ai', 'waiting_for_approval' and
+# 'waiting_for_agent' are set by the system itself, so the AI Performance numbers can never be
+# inflated (or a ticket stranded without an approval row) by a manual click.
+MANUAL_STATUSES = ("open", "needs_human", "waiting_for_customer", "closed")
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
 
@@ -14,10 +20,10 @@ class TicketCreate(BaseModel):
 
 class TicketReplyIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
-    new_status: str | None = None
+    new_status: Literal["open", "needs_human", "waiting_for_customer", "closed"] | None = None
 
 class TicketStatusIn(BaseModel):
-    status: Literal["open", "resolved_by_ai", "waiting_for_approval", "waiting_for_agent", "needs_human", "waiting_for_customer", "closed"]
+    status: Literal["open", "needs_human", "waiting_for_customer", "closed"]
 
 class FlagWrongIn(BaseModel):
     reason: str = Field(min_length=2, max_length=1000)
@@ -134,7 +140,7 @@ def get_ticket(ticket_id: int, _: dict = Depends(require_internal_or_staff)):
             "messages": [dict(m) for m in messages],
             "events": [dict(e) for e in events],
             "actions": [dict(a) for a in actions_list],
-            "approvals": [dict(ap) for ap in approvals_list],
+            "approvals": [{k: v for k, v in dict(ap).items() if k != "token_hash"} for ap in approvals_list],
         }
 
 @router.post("/{ticket_id}/reply")
@@ -149,6 +155,7 @@ def reply_to_ticket(ticket_id: int, body: TicketReplyIn, auth: dict = Depends(re
     agent_id = user.get("id", 1)
     agent_name = user.get("name", "Support Agent")
 
+    email_job = None
     with pool.connection() as conn:
         t = conn.execute("select id, status, customer_id, assigned_agent_id from tickets where id = %s", (ticket_id,)).fetchone()
         if not t:
@@ -158,21 +165,41 @@ def reply_to_ticket(ticket_id: int, body: TicketReplyIn, auth: dict = Depends(re
         if auth.get("type") == "staff" and t["assigned_agent_id"] and t["assigned_agent_id"] != agent_id and role != "admin":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ticket is assigned to another agent.")
 
-        conn.execute(
-            "insert into messages (ticket_id, sender, content) values (%s, 'agent', %s)",
+        msg_row = conn.execute(
+            "insert into messages (ticket_id, sender, content) values (%s, 'agent', %s) returning id",
             (ticket_id, body.message),
-        )
+        ).fetchone()
+
+        # The customer may have closed the chat (ticket saved, "someone will email you"). A reply that
+        # only lives in the chat would never reach them, so queued tickets also get an email.
+        if t["status"] in ("needs_human", "waiting_for_customer") and t["customer_id"]:
+            cust = conn.execute("select email from customers where id = %s", (t["customer_id"],)).fetchone()
+            if cust and cust.get("email"):
+                email_job = {
+                    "dedupe_key": f"agent_reply:{ticket_id}:{msg_row['id']}",
+                    "to_email": cust["email"],
+                    "subject": f"Reply from CloudNotes Support on ticket #{ticket_id}",
+                    "text": f"{body.message}\n\nTicket #{ticket_id}\nCloudNotes Support",
+                    "ticket_id": ticket_id,
+                }
 
         conn.execute(
             "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'agent_reply', %s, %s)",
             (ticket_id, f"human:{agent_id}", Jsonb({"agent_name": agent_name, "message": body.message})),
         )
 
-        next_status = body.new_status or "waiting_for_customer"
+        # An open approval request must stay visible as "waiting for approval" unless the agent says otherwise.
+        default_status = t["status"] if t["status"] == "waiting_for_approval" else "waiting_for_customer"
+        next_status = body.new_status or default_status
         conn.execute(
-            "update tickets set status = %s, assigned_agent_id = coalesce(assigned_agent_id, %s), updated_at = now() where id = %s",
-            (next_status, agent_id, ticket_id),
+            "update tickets set status = %s, assigned_agent_id = coalesce(assigned_agent_id, %s), "
+            "resolved_by = case when %s = 'closed' then coalesce(resolved_by, 'human') else resolved_by end, "
+            "updated_at = now() where id = %s",
+            (next_status, agent_id, next_status, ticket_id),
         )
+
+    if email_job:
+        emailer.send_once(pool, **email_job)
 
     return {"ok": True, "ticket_id": ticket_id, "status": next_status}
 
@@ -189,9 +216,12 @@ def takeover_ticket(ticket_id: int, auth: dict = Depends(require_internal_or_sta
     agent_name = user.get("name", "Support Agent")
 
     with pool.connection() as conn:
-        t = conn.execute("select id, status from tickets where id = %s", (ticket_id,)).fetchone()
+        t = conn.execute("select id, status, assigned_agent_id from tickets where id = %s", (ticket_id,)).fetchone()
         if not t:
             raise HTTPException(status_code=404, detail="Ticket not found")
+
+        if auth.get("type") == "staff" and t["assigned_agent_id"] and t["assigned_agent_id"] != agent_id and role != "admin":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This ticket is already being handled by another agent.")
 
         conn.execute(
             "update tickets set assigned_agent_id = %s, status = 'open', updated_at = now() where id = %s",
@@ -227,8 +257,10 @@ def change_ticket_status(ticket_id: int, body: TicketStatusIn, auth: dict = Depe
             raise HTTPException(status_code=404, detail="Ticket not found")
 
         conn.execute(
-            "update tickets set status = %s, updated_at = now() where id = %s",
-            (body.status, ticket_id),
+            "update tickets set status = %s, "
+            "resolved_by = case when %s = 'closed' then coalesce(resolved_by, 'human') else resolved_by end, "
+            "updated_at = now() where id = %s",
+            (body.status, body.status, ticket_id),
         )
 
         conn.execute(
@@ -255,7 +287,7 @@ def flag_ticket_wrong(ticket_id: int, body: FlagWrongIn, auth: dict = Depends(re
             raise HTTPException(status_code=404, detail="Ticket not found")
 
         conn.execute(
-            "update tickets set flagged_wrong = true, updated_at = now() where id = %s",
+            "update tickets set flagged_wrong = true where id = %s",
             (ticket_id,),
         )
 

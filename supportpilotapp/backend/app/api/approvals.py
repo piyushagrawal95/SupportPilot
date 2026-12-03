@@ -17,6 +17,13 @@ class ApprovalDecisionIn(BaseModel):
     approver_email: str | None = None
 
 
+def _public(row) -> dict:
+    """Approval row as sent to the browser. Token hashes never leave the server."""
+    d = dict(row)
+    d.pop("token_hash", None)
+    return d
+
+
 def _all_linked_ticket_ids(primary_ticket_id: int, evidence: dict | None) -> list[int]:
     ids = [int(primary_ticket_id)]
     for raw_id in (evidence or {}).get("linked_ticket_ids") or []:
@@ -69,7 +76,7 @@ def list_approvals(
         """
         params.append(limit)
         rows = conn.execute(sql, tuple(params)).fetchall()
-        return [dict(r) for r in rows]
+        return [_public(r) for r in rows]
 
 
 @router.get("/{approval_id}")
@@ -94,7 +101,7 @@ def get_approval(approval_id: int, _: dict = Depends(get_current_staff)):
 
         if not row:
             raise HTTPException(status_code=404, detail="Approval not found")
-        return dict(row)
+        return _public(row)
 
 
 @router.post("/{approval_id}/decide")
@@ -493,7 +500,10 @@ def get_approval_by_token(raw_token: str):
             if now > exp:
                 raise HTTPException(status_code=410, detail="This approval link has expired")
 
-        return dict(a)
+        out = dict(a)
+        # The link holder only needs the case itself, not the full list of other approvers' emails.
+        out["evidence"] = {k: v for k, v in (out.get("evidence") or {}).items() if k not in ("approver_emails",)}
+        return out
 
 
 @router.post("/token/{raw_token}/decide")

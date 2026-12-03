@@ -29,6 +29,17 @@ def _resolve_admin_emails(conn) -> list[str]:
     return [r["email"].strip() for r in rows if r.get("email") and r["email"].strip()]
 
 
+def _customer_email_job(conn, tid: int, dedupe_key: str, subject: str, text: str) -> dict | None:
+    """Email job for the customer of ticket `tid` (None if we do not have their email)."""
+    row = conn.execute(
+        "select c.email from tickets t join customers c on t.customer_id = c.id where t.id = %s", (tid,)
+    ).fetchone()
+    if row and row.get("email"):
+        return {"dedupe_key": dedupe_key, "to_email": row["email"], "subject": subject,
+                "text": f"{text}\n\nTicket #{tid}\nCloudNotes Support", "ticket_id": tid}
+    return None
+
+
 def _all_linked_tids(primary_tid: int, evidence: dict | None) -> list[int]:
     tids = [int(primary_tid)]
     for raw in (evidence or {}).get("linked_ticket_ids") or []:
@@ -70,6 +81,11 @@ def _perform_sync_checks(pool):
                 "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'agent_timeout', 'system', %s)",
                 (tid, Jsonb({"reason": "No agent accepted within 2 minutes"})),
             )
+            # The chat says "someone will email you", so the customer must really get that email.
+            job = _customer_email_job(conn, tid, f"customer_email:{tid}:needs_human",
+                                      f"We received your request #{tid}", msg)
+            if job:
+                email_jobs.append(job)
             log.info("Ticket #%s timed out from waiting_for_agent to needs_human", tid)
 
         # 1b. Release assigned live chats if the agent went away/offline and left customer waiting (>3 min)
@@ -286,6 +302,24 @@ def _perform_sync_checks(pool):
                     (tid, Jsonb({"invoice_url": inv_url})),
                 )
                 log.info("Ticket #%s failed-payment reminder queued for %s", tid, c_email)
+
+        # 6. Retry emails that failed (provider hiccup) or were left 'pending' by a crash.
+        #    Attempt n waits n*2 minutes, at most 5 attempts, and only for a day.
+        retry_rows = conn.execute(
+            """
+            select dedupe_key, ticket_id, to_email, subject, body from email_outbox
+            where attempts < 5 and created_at > now() - interval '1 day'
+              and ((status = 'failed' and created_at < now() - attempts * interval '2 minutes')
+                or (status = 'pending' and created_at < now() - interval '1 minute'))
+            order by id limit 20
+            """
+        ).fetchall()
+        queued_keys = {j["dedupe_key"] for j in email_jobs}
+        for rr in retry_rows:
+            if rr["dedupe_key"] in queued_keys:
+                continue
+            email_jobs.append({"dedupe_key": rr["dedupe_key"], "to_email": rr["to_email"],
+                               "subject": rr["subject"], "text": rr["body"], "ticket_id": rr["ticket_id"]})
 
     for job in email_jobs:
         if getattr(pool, "closed", False) is True:

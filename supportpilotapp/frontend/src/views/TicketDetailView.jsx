@@ -192,12 +192,16 @@ export default function TicketDetailView({ ticketId, onBack }) {
             onChange={(e) => handleStatusChange(e.target.value)}
             className="bg-white border border-[#d4e3f3] rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500 shadow-sm"
           >
+            {/* Staff can only pick these. "Resolved by AI", "Waiting for approval" and "Waiting for agent"
+                are set by the system itself, so the AI numbers can never be changed by a click. */}
+            {!["open", "waiting_for_customer", "needs_human", "closed"].includes(ticket.status) && (
+              <option value={ticket.status} disabled>
+                {statusLabels[ticket.status] || ticket.status} (set by system)
+              </option>
+            )}
             <option value="open">Open</option>
-            <option value="waiting_for_agent">Waiting for Agent</option>
-            <option value="waiting_for_approval">Waiting for Approval</option>
             <option value="waiting_for_customer">Waiting for Customer</option>
             <option value="needs_human">Needs a Human</option>
-            <option value="resolved_by_ai">Resolved by AI</option>
             <option value="closed">Closed</option>
           </select>
 
@@ -374,6 +378,12 @@ export default function TicketDetailView({ ticketId, onBack }) {
                 )}
                 {ticket.ai_understanding.asks_about_other_account && (
                   <p className="text-rose-700 font-bold">🚨 asks_about_other_account: true (unverified)</p>
+                )}
+                {ticket.ai_understanding.always_human && (
+                  <p className="text-rose-700">
+                    <span className="text-slate-500">Always a person:</span>{" "}
+                    {String(ticket.ai_understanding.always_human).replace(/_/g, " ")}
+                  </p>
                 )}
                 {ticket.ai_understanding.forced_handoff && (
                   <p className="text-rose-700">

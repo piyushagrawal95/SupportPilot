@@ -45,8 +45,60 @@ def find_period(charge:dict, invoices:list[dict]) -> tuple[datetime| None,dateti
             return _ts(per["start"]), _ts(per["end"])
     return None, None
 
-def charge_to_facts(charge:dict,invoices:list[dict]) -> ChargeFacts:
+def _num(v) -> int | None:
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def sub_period(sub: dict) -> tuple[int | None, int | None]:
+    """(period_start_ts, period_end_ts) of a subscription's CURRENT billing period.
+    Old Stripe API versions keep these on the subscription, new ones (basil/clover) on items.data[0]."""
+    start, end = _num(sub.get("current_period_start")), _num(sub.get("current_period_end"))
+    if start is None or end is None:
+        items = sub.get("items")
+        data = items.get("data") if isinstance(items, dict) else None
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            start = start if start is not None else _num(data[0].get("current_period_start"))
+            end = end if end is not None else _num(data[0].get("current_period_end"))
+    return start, end
+
+
+def _sub_unit_amount(sub: dict) -> int | None:
+    items = sub.get("items")
+    data = items.get("data") if isinstance(items, dict) else None
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        price = data[0].get("price") or {}
+        unit = _num(price.get("unit_amount"))
+        qty = _num(data[0].get("quantity")) or 1
+        if unit is not None:
+            return unit * qty
+    return None
+
+
+def period_from_subscriptions(charge: dict, subscriptions: list[dict] | None) -> tuple[datetime | None, datetime | None]:
+    """Fallback when the invoice cannot be matched to the charge (new Stripe API versions removed
+    invoice.charge / invoice.payment_intent). The payment that paid a billing period is created
+    right at that period's start, for the same amount as the plan. Deliberately strict, so a
+    one-off manual payment is never given a billing period (that would unlock a 'partial refund')."""
+    created = _num(charge.get("created"))
+    if created is None:
+        return None, None
+    for sub in subscriptions or []:
+        start, end = sub_period(sub)
+        if start is None or end is None or end <= start:
+            continue
+        if not (start - 86400 <= created <= start + 3 * 86400):
+            continue
+        unit = _sub_unit_amount(sub)
+        if unit is not None and unit != charge.get("amount"):
+            continue
+        return _ts(start), _ts(end)
+    return None, None
+
+
+def charge_to_facts(charge:dict,invoices:list[dict],subscriptions:list[dict]|None=None) -> ChargeFacts:
     start,end=find_period(charge,invoices)
+    if start is None and subscriptions:
+        start,end=period_from_subscriptions(charge,subscriptions)
     return ChargeFacts(
         charge_id=charge["id"],
         amount_cents=charge["amount"],
@@ -61,17 +113,33 @@ def fetch_charge_facts(stripe_customer_id: str) -> list[ChargeFacts]:
     """Stripe se is customer ke SUCCEEDED charges (naye pehle) laata hai.
     Customer ke shabdon pe kuch nahi, sirf Stripe ka data."""
     charges = [_plain(c) for c in stripe.Charge.list(customer=stripe_customer_id, limit=100).data]
-    invoices = [_plain(i) for i in stripe.Invoice.list(customer=stripe_customer_id, limit=100).data]
+    invoices = _list_invoices(stripe_customer_id)
 
-    facts = []
-    for c in charges:
-        if c.get("status") != "succeeded" or not c.get("paid", False):
-            continue
-        # double check: charge sach me isi customer ka hai
-        if c.get("customer") != stripe_customer_id:
-            continue
-        facts.append(charge_to_facts(c, invoices))
+    good = [c for c in charges
+            # double check: charge sach me isi customer ka hai
+            if c.get("status") == "succeeded" and c.get("paid", False) and c.get("customer") == stripe_customer_id]
+
+    # Subscriptions are only needed when some charge could not be matched to an invoice period.
+    subscriptions: list[dict] | None = None
+    if any(find_period(c, invoices) == (None, None) for c in good):
+        try:
+            subscriptions = [_plain(s) for s in stripe.Subscription.list(
+                customer=stripe_customer_id, status="all", limit=20).data]
+        except stripe.StripeError:
+            subscriptions = None
+
+    facts = [charge_to_facts(c, invoices, subscriptions) for c in good]
     return sorted(facts, key=lambda f: f.created_at, reverse=True)
+
+
+def _list_invoices(stripe_customer_id: str) -> list[dict]:
+    """Invoices of this customer. Newer API versions only return the payment link when `payments`
+    is expanded; older versions refuse that expand, so fall back to the plain list."""
+    try:
+        data = stripe.Invoice.list(customer=stripe_customer_id, limit=100, expand=["data.payments"]).data
+    except stripe.InvalidRequestError:
+        data = stripe.Invoice.list(customer=stripe_customer_id, limit=100).data
+    return [_plain(i) for i in data]
 
 
 def fetch_account_summary(conn, cloudnotes_user_id: str | None) -> str:
@@ -93,7 +161,7 @@ def fetch_account_summary(conn, cloudnotes_user_id: str | None) -> str:
             sub = subs[0]
             st = sub.get("status", "unknown")
             cancel_end = sub.get("cancel_at_period_end", False)
-            end_ts = sub.get("current_period_end")
+            end_ts = sub_period(sub)[1]
             end_str = _ts(end_ts).strftime("%Y-%m-%d") if end_ts else "unknown"
             if st in ("active", "trialing"):
                 note = f"scheduled to cancel on {end_str}" if cancel_end else f"renews on {end_str}"

@@ -11,7 +11,11 @@ from app.api.auth import hash_password, validate_password_strength
 from app.db.pool import pool
 from app.services.understand import SYSTEM_PROMPT
 
+import re
+
 router = APIRouter(prefix="/settings", tags=["settings"])
+
+_EMAIL_OK = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 class SettingsUpdateIn(BaseModel):
     ai_enabled: bool | None = None
@@ -71,6 +75,15 @@ def update_settings(
     updates = []
     params = []
 
+    # One automatic refund can never be bigger than the whole day's cap (the cap would be meaningless).
+    if body.auto_refund_limit_cents is not None or body.daily_cap_cents is not None:
+        with pool.connection() as conn:
+            cur = conn.execute("select auto_refund_limit_cents, daily_cap_cents from settings where id = 1").fetchone()
+        new_limit = body.auto_refund_limit_cents if body.auto_refund_limit_cents is not None else cur["auto_refund_limit_cents"]
+        new_cap = body.daily_cap_cents if body.daily_cap_cents is not None else cur["daily_cap_cents"]
+        if new_limit > new_cap:
+            raise HTTPException(status_code=400, detail="The single automatic refund limit cannot be higher than the daily cap.")
+
     if body.ai_enabled is not None:
         updates.append("ai_enabled = %s")
         params.append(body.ai_enabled)
@@ -87,8 +100,20 @@ def update_settings(
         updates.append("auto_refunds_paused = %s")
         params.append(body.auto_refunds_paused)
     if body.approver_emails is not None:
+        # Approval links are emailed to these addresses, so each one must be a real, de-duplicated address.
+        cleaned: list[str] = []
+        for raw in body.approver_emails:
+            addr = (raw or "").strip().lower()
+            if not addr:
+                continue
+            if not _EMAIL_OK.match(addr):
+                raise HTTPException(status_code=400, detail=f"'{addr}' is not a valid email address.")
+            if addr not in cleaned:
+                cleaned.append(addr)
+        if len(cleaned) > 20:
+            raise HTTPException(status_code=400, detail="At most 20 approver emails are allowed.")
         updates.append("approver_emails = %s")
-        params.append(body.approver_emails)
+        params.append(cleaned)
     if body.auto_mode is not None:
         # Bug 6 & Bug 5 fix: Gating auto_mode on test runs, prompt hash, and model stability
         current_prompt_hash = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:16]

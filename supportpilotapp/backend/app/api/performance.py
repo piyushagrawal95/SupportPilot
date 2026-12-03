@@ -39,7 +39,10 @@ def get_ai_performance(_: dict = Depends(get_current_staff)):
             else 0.0
         )
 
-        # 5b. Watching Mode: AI suggestion vs human decision agreement rate (Bug 20 fix)
+        # 5b. Watching Mode: how often did the human agree with what the AI suggested?
+        # Only approvals created BECAUSE of watching mode count (the AI suggested, a human decided).
+        # Ordinary "over $50" approvals are a different thing and would blur the number.
+        # With no data the rate is None ("not measured yet"), never a fake 100%.
         watching_stats = conn.execute(
             """
             select
@@ -47,7 +50,9 @@ def get_ai_performance(_: dict = Depends(get_current_staff)):
                 count(*) filter (where a.status = 'rejected') as disagreed,
                 count(*) as total
             from approvals a
-            where a.ai_suggestion is not null and a.status in ('approved', 'rejected')
+            where a.ai_suggestion is not null
+              and a.status in ('approved', 'rejected')
+              and a.evidence->>'rule' = 'WATCHING_MODE'
             """
         ).fetchone()
         watching_total = watching_stats["total"] or 0
@@ -56,7 +61,7 @@ def get_ai_performance(_: dict = Depends(get_current_staff)):
         watching_agreement_rate_pct = (
             round((watching_agreed / watching_total) * 100, 1)
             if watching_total > 0
-            else 100.0
+            else None
         )
 
 
@@ -87,6 +92,7 @@ def get_ai_performance(_: dict = Depends(get_current_staff)):
         ).fetchall()
 
         # 8. Overall average resolution time (for tickets marked resolved_by_ai or closed)
+        #    (flagging a ticket no longer touches updated_at, so spot-checks do not stretch this number)
         avg_res = conn.execute(
             """
             select coalesce(avg(extract(epoch from (updated_at - created_at))), 0)::int as avg_seconds

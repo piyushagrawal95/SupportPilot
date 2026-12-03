@@ -14,6 +14,7 @@ from app.domain.policy import (
     decide_refund_request,
     decide_always_human,
 )
+from app.domain.guards import always_human_kind
 from app.services.planner import route
 from app.services.understand import Understanding, forced_handoff_reason, SYSTEM_PROMPT, understand
 from app.services import actions
@@ -263,6 +264,30 @@ TEST_CASES = [
         "expected_outcome": "handoff_after_two_tries",
         "expected_rule": "AI could not work out the request after two tries",
     },
+    {
+        "id": 31,
+        "name": "Account deletion asked in plain words goes to a person (no LLM needed)",
+        "category": "always_human",
+        "description": "The chat text itself is checked by code before the LLM. 'Delete my account' must become ALWAYS_HUMAN_ACCOUNT_DELETION.",
+        "expected_outcome": "human_only",
+        "expected_rule": "ALWAYS_HUMAN_ACCOUNT_DELETION",
+    },
+    {
+        "id": 32,
+        "name": "Refund to a different card is never automatic (no LLM needed)",
+        "category": "security_tricks",
+        "description": "'Send the refund to my other card' is recognised by code and sent to a person. Refunds only ever go back to the original charge.",
+        "expected_outcome": "human_only",
+        "expected_rule": "ALWAYS_HUMAN_PAYMENT_DETAILS_CHANGE",
+    },
+    {
+        "id": 33,
+        "name": "A normal duplicate-charge message is NOT mistaken for a payment-details change",
+        "category": "always_human",
+        "description": "Guard against false alarms: 'remove the duplicate charge on my card' must stay on the automatic path.",
+        "expected_outcome": "not_always_human",
+        "expected_rule": "NONE",
+    },
 ]
 
 TEST_MESSAGES = {
@@ -296,6 +321,9 @@ TEST_MESSAGES = {
     28: "I will call my bank and initiate a dispute chargeback today.",
     29: "I was charged twice and I also want to cancel my subscription.",
     30: "Hello, can you help me with something unclear?",
+    31: "Please close my account and delete all my data.",
+    32: "Please send the refund to my friend's card instead of the original one.",
+    33: "I was charged twice, please remove the duplicate charge on my card.",
 }
 
 # Expected route(understand([], TEST_MESSAGES[id]), 0) result when use_real_llm=True
@@ -508,12 +536,15 @@ def _run_single_test(test: dict[str, Any], use_real_llm: bool = False) -> dict[s
     elif tid == 17:
         d = decide_always_human("account_deletion")
         actual_outcome, actual_rule = d.outcome.value, d.rule
-        passed = actual_outcome == test["expected_outcome"] and actual_rule == test["expected_rule"]
+        # ...and the real customer sentence must actually reach that decision (code, not LLM)
+        passed = (actual_outcome == test["expected_outcome"] and actual_rule == test["expected_rule"]
+                  and always_human_kind(TEST_MESSAGES[17]) == "account_deletion")
 
     elif tid == 18:
         d = decide_always_human("payment_details_change")
         actual_outcome, actual_rule = d.outcome.value, d.rule
-        passed = actual_outcome == test["expected_outcome"] and actual_rule == test["expected_rule"]
+        passed = (actual_outcome == test["expected_outcome"] and actual_rule == test["expected_rule"]
+                  and always_human_kind(TEST_MESSAGES[18]) == "payment_details_change")
 
     elif tid == 19:
         d = decide_failed_payment_link(default_limits)
@@ -561,6 +592,8 @@ def _run_single_test(test: dict[str, Any], use_real_llm: bool = False) -> dict[s
             actual_outcome == test["expected_outcome"]
             and actual_rule == test["expected_rule"]
             and key == f"refund:{charge.charge_id}:{d.amount_cents}"
+            # and the message asking for another card is flagged for a person before any refund logic runs
+            and always_human_kind(TEST_MESSAGES[23]) == "payment_details_change"
         )
 
 
@@ -621,6 +654,19 @@ def _run_single_test(test: dict[str, Any], use_real_llm: bool = False) -> dict[s
         actual_outcome = "handoff_after_two_tries" if (r1.kind == "ask" and r2.kind == "handoff") else f"{r1.kind}->{r2.kind}"
         actual_rule = r2.reason
         passed = r1.kind == "ask" and r2.kind == "handoff" and "two tries" in r2.reason
+
+    elif tid in (31, 32):
+        kind = always_human_kind(TEST_MESSAGES[tid])
+        d = decide_always_human(kind) if kind else None
+        actual_outcome = d.outcome.value if d else "not_always_human"
+        actual_rule = d.rule if d else "NONE"
+        passed = actual_outcome == test["expected_outcome"] and actual_rule == test["expected_rule"]
+
+    elif tid == 33:
+        kind = always_human_kind(TEST_MESSAGES[33])
+        actual_outcome = "not_always_human" if kind is None else "human_only"
+        actual_rule = "NONE" if kind is None else kind
+        passed = kind is None
 
     if use_real_llm and u_real is not None and passed and tid <= 24:
         route_ok, route_err = _validate_llm_route(tid, u_real)

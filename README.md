@@ -34,7 +34,7 @@ A production-grade AI autonomous customer support operations platform designed s
   - **Activity & Audit Log**: Immutable record of every refund, cancellation, and customer email with executor attribution (*"AI on its own"*, *"AI after approval"*, *"Human manually"*).
   - **AI Performance & Trust Metrics**: Numbers showing if the AI can be trusted (autonomous actions, human disagreement rate, money refunded auto vs approved, hand-off reasons breakdown, use case resolution times).
   - **Settings & Governance (Admin only)**: Emergency Kill Switch, Watching Mode toggle, $50 auto-refund limit, $500 daily safety cap, auto mode toggles per use case, team roles management, Stripe connection status.
-  - **Automated Test Suite (30 Scenarios)**: 1-click test runner verifying all 5 use cases, adversarial tricks, caps, and hand-offs.
+  - **Automated Test Suite (33 Scenarios)**: 1-click test runner verifying all 5 use cases, adversarial tricks, caps, and hand-offs.
   - **Architecture Decision Log**: Detailed engineering defense of the 10 problems.
 
 ---
@@ -73,11 +73,11 @@ npm run dev
 
 ## 🧪 Running the Automated Verification Suite
 
-Run all 211 SupportPilot backend tests (175 unit/API tests + 36 Postgres integration tests when `TEST_DATABASE_URL` is configured) and the 30 scenario verification suite from the terminal:
+Run all SupportPilot backend tests (unit/API tests, plus the Postgres integration tests when `TEST_DATABASE_URL` is configured) and the 33 scenario verification suite from the terminal:
 ```powershell
 cd C:\Users\astrea\Desktop\cloudnotes\supportpilot\supportpilotapp\backend
 python -m pytest tests/test_30_scenarios.py -v
 ```
-All 30 scenarios pass with 100% accuracy in < 0.6 seconds!
+All 33 scenarios pass with 100% accuracy in < 0.6 seconds!
 
-Alternatively, log into SupportPilot at `http://localhost:5174` and click **"Test Suite (30)"** in the sidebar to run the tests live in the UI!
+Alternatively, log into SupportPilot at `http://localhost:5174` and click **"Test Suite"** in the sidebar to run the tests live in the UI!

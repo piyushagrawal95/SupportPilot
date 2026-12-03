@@ -163,9 +163,23 @@ This document contains the formal engineering decision entries for the 10 critic
 - **The evidence that it works**:
   - `pytest` runs 195 SupportPilot tests (159 unit/API tests including `tests/test_30_scenarios.py`, `tests/test_new_features.py`, `tests/test_bug_fixes.py`, and `tests/test_audit_fixes.py`, plus 36 Postgres integration tests when `TEST_DATABASE_URL` is set) across all 5 use cases, adversarial tricks, financial caps, scheduler operations, and hand-offs with zero hardcoded pass flags.
   - The AI Performance analytics system calculates live watching mode agreement rates (`agreed / total`) directly from human approval decisions.
-  - The SupportPilot UI allows any manager to re-verify all 30 tests in one click.
+  - The SupportPilot UI allows any manager to re-verify all 33 tests in one click.
 
 - **What you gave up**:
   - Instant zero-day automation; requires an initial shadow validation period for new deployment instances.
 - **What would make you change your mind**:
   - A synthetic customer simulation sandbox capable of modeling millions of adversarial interactions prior to deployment.
+
+---
+
+## Review changes (latest audit against the project brief)
+
+- **Problem 2**: Review additions: a payment_failed event that arrives AFTER invoice.paid is recorded as stale and never emails the customer; SupportPilot's own refund webhook (even without a refund id, or before the row is committed) is recognised and not turned into a fake 'external refund' ticket (tests/test_review_fixes.py: test_our_pending_refund_is_not_treated_as_external, test_charge_refunded_without_refund_id_matches_our_recorded_total, test_refund_made_outside_supportpilot_is_still_external).
+- **Problem 3**: Review additions: when the LLM returns more than two intents or repeats one, the first two distinct intents are kept instead of failing the whole message (test_three_intents_are_trimmed_not_rejected).
+- **Problem 4**: Review additions: the billing period is still found when Stripe's newer API hides the invoice-to-charge link, using the subscription period with a strict time and plan-amount match, so a one-off payment never unlocks a partial refund (test_period_found_from_subscription_when_invoice_cannot_be_matched, test_one_off_payment_never_gets_a_billing_period).
+- **Problem 5**: Review additions: execute_refund refuses a charge that is under dispute (a refund on top of a chargeback loses the money twice).
+- **Problem 6**: Review additions: pending refund approvals are cancelled automatically when the charge becomes disputed; agent replies on queued tickets are also sent by email, so the customer who closed the chat still gets the answer; an agent cannot take over a ticket that another agent is handling.
+- **Problem 7**: Review additions: account deletion, payment-details changes and 'refund to a different card or UPI/PayPal' are recognised by plain code BEFORE the LLM (app/domain/guards.py) and always go to a person. Covered by test_always_human_requests_are_detected_by_code, test_normal_messages_are_not_mistaken_for_always_human and in-app scenarios 17, 18, 23, 31, 32, 33.
+- **Problem 8**: Review additions: the unusual-activity hold now counts only refund/cancel requests (not general questions), ignores the ticket being handled, and a plain 'cancel at period end' can never be blocked by it; settings reject a single-refund limit that is higher than the daily cap (tests: test_unusual_activity_*).
+- **Problem 9**: Review additions: staff can no longer set 'Resolved by AI' by hand (only the system can), so the AI Performance page cannot be inflated; watching-mode agreement counts only approvals created by watching mode and shows 'not measured' instead of a fake 100%; flagging a ticket no longer changes its resolve time; token hashes are never sent to the browser.
+- **Problem 10**: Review additions: the suite grew from 30 to 33 scenarios (text-level always-human checks added), and test_review_fixes.py adds regression tests for every fix above.

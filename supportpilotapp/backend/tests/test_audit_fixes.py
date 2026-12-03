@@ -105,9 +105,10 @@ def test_execute_refund_commits_pending_row_before_stripe_call(mocker):
 
 def test_failed_payment_webhook_respects_kill_switch_and_watching_mode(mocker):
     mock_conn = MagicMock()
-    # customer lookup -> limits settings -> today total -> insert ticket returning id
+    # customer lookup -> already_paid check -> limits settings -> today total -> insert ticket returning id
     mock_conn.execute.return_value.fetchone.side_effect = [
         {"id": 12, "email": "priya@example.com", "cloudnotes_user_id": "11111111-1111-1111-1111-111111111111", "created_at": datetime.now(timezone.utc)},
+        None,
         {
             "ai_enabled": False,
             "watching_mode": False,
@@ -403,6 +404,7 @@ def test_scheduler_expires_overdue_approvals_and_skips_paid_failed_payment_invoi
         [{"id": 100, "ticket_id": 31, "amount_cents": 8000, "token_hash": "h", "created_at": datetime.now(timezone.utc) - timedelta(hours=13)}],
         [],
         [{"id": 32, "customer_id": 5, "stripe_ref": "in_paid_1", "customer_email": "cust@example.com", "invoice_url": "https://inv"}],
+        [],
     ]
     mock_conn.execute.return_value.fetchone.return_value = {"approver_emails": ["a1@cloudnotes.com", "a2@cloudnotes.com"]}
     mock_pool = MagicMock()
@@ -450,9 +452,11 @@ def test_webhook_dispute_propagates_transient_stripe_error_for_retry(mocker):
 def test_webhook_external_refund_logs_action_and_marks_pending_approval_stale():
     mock_conn = MagicMock()
     # 1: existing action with stripe_ref -> None
-    # 2: customer lookup -> cust 5
-    # 3: insert ticket returning id -> {"id": 88}
+    # 2: _is_our_own_refund -> None
+    # 3: customer lookup -> cust 5
+    # 4: insert ticket returning id -> {"id": 88}
     mock_conn.execute.return_value.fetchone.side_effect = [
+        None,
         None,
         {"id": 5, "cloudnotes_user_id": "11111111-1111-1111-1111-111111111111"},
         {"id": 88},

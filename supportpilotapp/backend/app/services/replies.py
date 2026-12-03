@@ -149,6 +149,17 @@ def handoff(ticket_id: int) -> str:
             "You won't need to explain it again.")
 
 
+def always_human(kind: str, ticket_id: int) -> str:
+    """Account deletion / payment-details changes / refund to another card: only a person may do these."""
+    what = {
+        "account_deletion": "Deleting an account",
+        "payment_details_change": "Changing payment details, or sending a refund anywhere except the original card,",
+    }.get(kind, "This kind of request")
+    return (f"{what} is always handled by a person on our team, never automatically. "
+            f"I've saved our conversation as ticket #{ticket_id}, and someone will email you within a few hours. "
+            "You won't need to explain it again.")
+
+
 def not_automatic_yet(ticket_id: int) -> str:
     return (f"I can't do this one on my own, so I've passed it to our team as ticket #{ticket_id}. "
             "Someone will email you within a few hours.")

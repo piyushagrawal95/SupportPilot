@@ -26,10 +26,10 @@ def test_quiet_customer_is_not_unusual():
     assert limits.detect_unusual_activity(_conn({"n": 0}, {"n": 0}), "cus_1", 10) is None
 
 
-def test_five_other_tickets_is_still_normal_six_is_unusual():
-    assert limits.detect_unusual_activity(_conn({"n": 5}, {"n": 0}), "cus_1", 10) is None
-    res = limits.detect_unusual_activity(_conn({"n": 6}, {"n": 0}), "cus_1", 10)
-    assert res and res["unusual"] is True and "ticket velocity" in res["reason"].lower()
+def test_two_other_tickets_is_still_normal_three_is_unusual():
+    assert limits.detect_unusual_activity(_conn({"n": 2}, {"n": 0}), "cus_1", 10) is None
+    res = limits.detect_unusual_activity(_conn({"n": 3}, {"n": 0}), "cus_1", 10)
+    assert res and res["unusual"] is True and "velocity" in res["reason"].lower()
 
 
 def test_two_real_refunds_in_an_hour_is_unusual():
@@ -44,14 +44,14 @@ def test_ticket_query_skips_current_ticket_and_counts_only_chat_tickets():
     sql, params = conn.execute.call_args_list[0].args
     assert "source = 'chat'" in sql
     assert "id <> " in sql
-    assert params == ("cus_1", 77, 77)
+    assert params == ("cus_1", 77)
 
 
 def test_refund_query_ignores_failed_actions():
     conn = _conn({"n": 0}, {"n": 0})
     limits.detect_unusual_activity(conn, "cus_1", 77)
     sql = conn.execute.call_args_list[1].args[0]
-    assert "status in ('pending', 'done')" in sql
+    assert "status in ('done', 'pending')" in sql
 
 
 # ---------- 2. orchestrator ----------

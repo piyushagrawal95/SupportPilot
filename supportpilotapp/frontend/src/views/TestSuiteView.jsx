@@ -24,7 +24,7 @@ export default function TestSuiteView() {
   }, []);
 
   const categories = [
-    { id: "all", label: "All Tests (30)" },
+    { id: "all", label: "All Tests (33)" },
     { id: "duplicate_charge", label: "Duplicate Charges" },
     { id: "refund", label: "Standard Refunds" },
     { id: "cancellation", label: "Cancellations" },
@@ -48,7 +48,7 @@ export default function TestSuiteView() {
         <div>
           <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2.5">
             <FlaskConical className="h-5 w-5 text-indigo-400" />
-            <span>Problem 10: 30-Scenario Automated Verification Suite</span>
+            <span>Problem 10: 33-Scenario Automated Verification Suite</span>
           </h1>
           <p className="text-xs text-slate-400">
             Guarantees zero regressions across all 5 use cases, adversarial tricks, financial caps, and hand-offs.
@@ -61,7 +61,7 @@ export default function TestSuiteView() {
           className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-indigo-600/30 transition flex items-center gap-2 disabled:opacity-50"
         >
           <Play className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
-          <span>{running ? "Executing 30 Scenarios…" : "Re-run Verification Suite"}</span>
+          <span>{running ? "Executing 33 Scenarios…" : "Re-run Verification Suite"}</span>
         </button>
       </div>
 

@@ -18,6 +18,8 @@ from psycopg.types.json import Jsonb
 from app.core.config import settings
 from app.db.pool import pool
 from app.domain.decisions import Outcome
+from app.domain.guards import always_human_kind
+from app.domain.policy import decide_always_human
 from app.services import actions, email_templates, emailer, limits, replies
 from app.services.actions import _log
 from app.services.limits import load_history, load_limits
@@ -106,9 +108,10 @@ def _end(ticket_id: int, text: str, status: str, **cols) -> dict:
     return {"type": "reply", "text": text, "ticket_status": status, "message_id": msg_id}
 
 
-def _handoff(ticket_id: int, reason: str) -> dict:
+def _handoff(ticket_id: int, reason: str, always_human: str | None = None) -> dict:
     """If an actively online agent is available (heartbeat within 90s), transition to waiting_for_agent.
-    Do not announce agent name until agent actually clicks Accept in live console."""
+    Do not announce agent name until agent actually clicks Accept in live console.
+    always_human = 'account_deletion' | 'payment_details_change' gives the customer the honest reason."""
     with pool.connection() as conn:
         online = conn.execute(
             "select id, name from staff_users "
@@ -121,7 +124,8 @@ def _handoff(ticket_id: int, reason: str) -> dict:
         msg = "Connecting you to an agent from our support team. Please hold on..."
         return _end(ticket_id, msg, "waiting_for_agent", handoff_reason=reason)
 
-    return _end(ticket_id, replies.handoff(ticket_id), "needs_human", handoff_reason=reason)
+    offline_text = replies.always_human(always_human, ticket_id) if always_human else replies.handoff(ticket_id)
+    return _end(ticket_id, offline_text, "needs_human", handoff_reason=reason)
 
 
 def _save_understanding(ticket_id: int, data: dict) -> None:
@@ -322,6 +326,20 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
     if forced:
         _save_understanding(ticket_id, {"forced_handoff": forced})
         yield _handoff(ticket_id, forced)
+        return
+
+    # Account deletion, payment-details changes, "refund to another card": always a person.
+    # Checked in plain code BEFORE the LLM, so a clever message can never talk its way past it.
+    human_kind = always_human_kind(text)
+    if human_kind:
+        decision = decide_always_human(human_kind)
+        _save_understanding(ticket_id, {"always_human": human_kind})
+        with pool.connection() as conn:
+            _log(conn, ticket_id, "rule_decision", "system", {
+                "intent": human_kind, "plan": "human_only", "charge_id": None,
+                "outcome": decision.outcome.value, "rule": decision.rule,
+                "reason": decision.reason, "amount_cents": 0})
+        yield _handoff(ticket_id, f"{human_kind.replace('_', ' ')}: always handled by a human", always_human=human_kind)
         return
 
     yield _status("Reading your message…")
