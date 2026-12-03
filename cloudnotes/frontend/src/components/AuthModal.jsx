@@ -38,9 +38,19 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
 
   if (!isOpen) return null;
 
+  const markFreshChatOnLogin = () => {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith("cloudnotes_active_ticket_")) {
+        localStorage.removeItem(k);
+      }
+    }
+    localStorage.setItem("cloudnotes_fresh_chat_on_login", "1");
+  };
+
   async function signInWithGoogle() {
     setBusy(true);
     setMsg(null);
+    markFreshChatOnLogin();
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
@@ -107,6 +117,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
         setMsg({ ok: true, text: "If that email has an account, password recovery instructions are on the way." });
       }
     } else {
+      markFreshChatOnLogin();
       ({ error } = await supabase.auth.signInWithPassword({
         email,
         password,

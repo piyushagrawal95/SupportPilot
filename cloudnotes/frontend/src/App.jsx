@@ -77,6 +77,7 @@ export default function App() {
 
   const notesRef = useRef(notes);
   const selectedNoteIdRef = useRef(selectedNoteId);
+  const wasLoggedOutRef = useRef(false);
 
   useEffect(() => {
     notesRef.current = notes;
@@ -91,18 +92,37 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = supabase.auth.onAuthStateChange((event, s) => {
-      setSession(s);
-      if (event === "SIGNED_OUT") {
-        localStorage.removeItem("last_activity_at");
-        for (const k of Object.keys(localStorage)) {
-          if (k.startsWith("cloudnotes_active_ticket_")) {
-            localStorage.removeItem(k);
-          }
+    const markFreshChatOnLogin = () => {
+      for (const k of Object.keys(localStorage)) {
+        if (k.startsWith("cloudnotes_active_ticket_")) {
+          localStorage.removeItem(k);
         }
-        localStorage.setItem("cloudnotes_fresh_chat_on_login", "1");
       }
+      localStorage.setItem("cloudnotes_fresh_chat_on_login", "1");
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!data.session) {
+        wasLoggedOutRef.current = true;
+        markFreshChatOnLogin();
+      }
+      setSession(data.session);
+    });
+    const { data } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === "SIGNED_OUT") {
+        wasLoggedOutRef.current = true;
+        localStorage.removeItem("last_activity_at");
+        markFreshChatOnLogin();
+      } else if (event === "INITIAL_SESSION" && !s) {
+        wasLoggedOutRef.current = true;
+        markFreshChatOnLogin();
+      } else if (event === "SIGNED_IN" && wasLoggedOutRef.current) {
+        wasLoggedOutRef.current = false;
+        markFreshChatOnLogin();
+      } else if (s) {
+        wasLoggedOutRef.current = false;
+      }
+      setSession(s);
       if (event === "PASSWORD_RECOVERY") {
         setRecovery(true);
         setAuthOpen(true);
