@@ -54,6 +54,7 @@ export default function ChatWidget({ session, onBillingChange }) {
     if (!storageKey) return;
     if (tid) {
       localStorage.setItem(storageKey, String(tid));
+      localStorage.removeItem("cloudnotes_fresh_chat_on_login");
     } else {
       localStorage.removeItem(storageKey);
     }
@@ -71,9 +72,11 @@ export default function ChatWidget({ session, onBillingChange }) {
   }, [open]);
 
   // Logout ho jaye to chat saaf; login / refresh par active ticket & history restore karo
+  // (jab tak user ne sign-out karke dubara sign-in na kiya ho)
   useEffect(() => {
     if (!session) {
       restoredForUserRef.current = null;
+      setOpen(false);
       setTicketId(null);
       setMessages([GREETING]);
       setLastMsgId(0);
@@ -84,6 +87,15 @@ export default function ChatWidget({ session, onBillingChange }) {
     const uid = session.user?.id;
     if (!uid || restoredForUserRef.current === uid) return;
     restoredForUserRef.current = uid;
+
+    if (localStorage.getItem("cloudnotes_fresh_chat_on_login") === "1") {
+      localStorage.removeItem(`cloudnotes_active_ticket_${uid}`);
+      setTicketId(null);
+      setMessages([GREETING]);
+      setLastMsgId(0);
+      setUnreadCount(0);
+      return;
+    }
 
     let cancelled = false;
     async function restoreConversation() {
@@ -366,6 +378,7 @@ export default function ChatWidget({ session, onBillingChange }) {
                 <button
                   onClick={() => {
                     persistTicketId(null);
+                    localStorage.setItem("cloudnotes_fresh_chat_on_login", "1");
                     setMessages([GREETING]);
                     setLastMsgId(0);
                   }}

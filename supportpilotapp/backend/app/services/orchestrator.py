@@ -265,16 +265,41 @@ def run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
             yield {"type": "reply", "text": replies.system_error(ticket_id), "ticket_status": "needs_human"}
 
 def _answer_general(ticket_id: int, text: str, status: str,
-                    history: list | None = None, customer_ref: str | None = None) -> Iterator[dict]:
+                    history: list | None = None, customer_ref: str | None = None,
+                    include_account: bool = True) -> Iterator[dict]:
     """Product ka general jawab. Ticket ka status nahi badalta"""
     try:
-        with pool.connection() as conn:
-            account_summary = fetch_account_summary(conn, customer_ref)
+        account_summary = None
+        if include_account:
+            with pool.connection() as conn:
+                account_summary = fetch_account_summary(conn, customer_ref)
         reply = general_answer(text, history, account_summary)
     except Exception:
         log.exception("general answer failed for ticket %s", ticket_id)
         reply = replies.held(status, ticket_id) if status in HELD else replies.not_automatic_yet(ticket_id)
     yield _end(ticket_id, reply, status)
+
+
+def _load_prior_chat_history(conn, customer_ref: str | None, ticket_id: int, limit: int = 6) -> list[dict]:
+    """Loads up to `limit` recent messages from this customer's earlier chat tickets
+    so starting a new chat after sign-out still remembers prior conversation context."""
+    if not customer_ref or limit <= 0:
+        return []
+    rows = conn.execute(
+        """
+        select m.sender, m.content
+        from messages m
+        join tickets t on t.id = m.ticket_id
+        where t.customer_ref = %s
+          and t.source = 'chat'
+          and t.id < %s
+          and m.sender in ('customer', 'ai', 'agent')
+        order by m.id desc
+        limit %s
+        """,
+        (customer_ref, ticket_id, limit),
+    ).fetchall()
+    return list(reversed(rows))
 
 
 def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
@@ -304,22 +329,34 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
             _log(conn, ticket_id, "agent_offline_release", "system", {"previous_agent_id": t["assigned_agent_id"]})
             agent_offline_release = True
 
+        current_history = msgs[:-1]
+        prior_history = []
+        if not agent_offline_release and len(current_history) < 6 and t.get("customer_ref"):
+            prior_history = _load_prior_chat_history(
+                conn, t["customer_ref"], ticket_id, limit=6 - len(current_history)
+            )
+
     if agent_offline_release:
         yield _handoff(ticket_id, "Previously assigned agent went offline")
         return
+
+    history = prior_history + current_history
 
     # Ticket pehle se insaan ke paas hai: dobara process nahi, bas sach status
     if t["status"] in HELD:
         held_text = msgs[-1]["content"]
         if forced_handoff_reason(held_text) is None:
-            hu = understand(msgs[:-1], held_text)
+            hu = understand(history, held_text)
             if not getattr(hu, "llm_unavailable", False) and route(hu, 0).kind == "answer":
-                yield from _answer_general(ticket_id, held_text, t["status"], msgs[:-1], t.get("customer_ref"))
+                yield from _answer_general(
+                    ticket_id, held_text, t["status"], history, t.get("customer_ref"),
+                    include_account=("general_question" in hu.intents),
+                )
                 return
             yield _end(ticket_id, replies.held(t["status"], ticket_id), t["status"])
             return
 
-    text, history = msgs[-1]["content"], msgs[:-1]
+    text = msgs[-1]["content"]
 
     # Seedhe hand-off wale shabd: LLM ko bulane ki zarurat nahi
     forced = forced_handoff_reason(text)
@@ -432,7 +469,10 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
         yield _end(ticket_id, replies.not_automatic_yet(ticket_id), "needs_human",
                    use_case=r.use_case, handoff_reason=f"{r.intent} is not handled automatically yet")
     elif r.kind == "answer":
-        yield from _answer_general(ticket_id, text, t["status"], history, t.get("customer_ref"))
+        yield from _answer_general(
+            ticket_id, text, t["status"], history, t.get("customer_ref"),
+            include_account=("general_question" in u.intents),
+        )
     else:
         yield from _handle_refund(ticket_id, t["customer_ref"], r, u)
 

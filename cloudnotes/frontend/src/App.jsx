@@ -94,7 +94,15 @@ export default function App() {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
-      if (event==="SIGNED_OUT") localStorage.removeItem("last_activity_at");
+      if (event === "SIGNED_OUT") {
+        localStorage.removeItem("last_activity_at");
+        for (const k of Object.keys(localStorage)) {
+          if (k.startsWith("cloudnotes_active_ticket_")) {
+            localStorage.removeItem(k);
+          }
+        }
+        localStorage.setItem("cloudnotes_fresh_chat_on_login", "1");
+      }
       if (event === "PASSWORD_RECOVERY") {
         setRecovery(true);
         setAuthOpen(true);
