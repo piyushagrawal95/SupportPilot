@@ -194,7 +194,7 @@ export default function UsersView() {
                       Current: {req.current_role}
                     </span>
                   </div>
-                  <div className="text-[11px] text-[#64748B] font-mono mb-2">{req.staff_email}</div>
+                  <div className="text-xs text-[#64748B] mb-2">{req.staff_email}</div>
                   <div className="text-xs text-amber-900 bg-amber-50 p-2.5 rounded-lg border border-amber-200/80">
                     <span className="font-semibold text-[#111827]">Requested Role:</span>{" "}
                     <span className="uppercase font-bold text-amber-800">{req.requested_role}</span>
@@ -277,7 +277,7 @@ export default function UsersView() {
                   <tr key={m.id} className="hover:bg-[#F8FAFC] transition">
                     <td className="py-3 px-4">
                       <div className="font-semibold text-[#111827]">{m.name}</div>
-                      <div className="text-[11px] text-[#64748B] font-mono">{m.email}</div>
+                      <div className="text-xs text-[#64748B]">{m.email}</div>
                     </td>
                     <td className="py-3 px-4">
                       {user?.id === m.id ? (

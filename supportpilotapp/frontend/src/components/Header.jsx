@@ -334,7 +334,7 @@ export default function Header({
             <div className="absolute right-0 top-full mt-1.5 w-72 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-2.5 z-50 text-[#111827] before:absolute before:-top-2 before:left-0 before:right-0 before:h-2 before:content-['']">
               <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] mb-2">
                 <div className="font-semibold text-xs text-[#111827] truncate">{user?.name}</div>
-                <div className="text-[11px] text-[#64748B] font-mono truncate">{user?.email}</div>
+                <div className="text-xs text-[#64748B] truncate mt-0.5">{user?.email}</div>
                 <div className="mt-2 flex items-center justify-between">
                   <span
                     className={`text-[10px] px-2 py-0.5 rounded-md font-semibold uppercase border tracking-wider inline-flex items-center gap-1 ${

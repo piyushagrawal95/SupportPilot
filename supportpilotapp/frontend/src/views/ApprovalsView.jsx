@@ -176,28 +176,33 @@ export default function ApprovalsView({ onSelectTicket, liveSignature }) {
                     </span>
                   </div>
 
-                  <div className="bg-[#F8FAFC] rounded-xl p-3 border border-[#E2E8F0] space-y-1.5 mb-3">
-                    <div className="flex justify-between items-baseline">
+                  <div className="bg-[#F8FAFC] rounded-xl p-3.5 border border-[#E2E8F0] space-y-2 mb-3">
+                    <div className="flex justify-between items-baseline gap-2">
                       <span className="text-xs text-[#64748B] font-medium capitalize">
                         {ap.action_type === "cancel_subscription" && ap.evidence?.mode === "reactivate"
                           ? "Reactivate Subscription"
                           : ap.action_type.replaceAll("_", " ")}
                       </span>
-                      <span className="text-base font-bold text-[#111827] font-mono">
+                      <span className="text-base font-bold text-[#111827] tabular-nums shrink-0">
                         {amountFormatted}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#64748B] font-mono truncate">
-                      Customer: <strong className="text-[#111827]">{ap.customer_email || ap.customer_ref}</strong>
-                      {ap.customer_id ? ` (#${ap.customer_id})` : ""}
-                    </p>
+                    <div className="text-xs text-[#64748B] leading-snug">
+                      <span className="text-[11px] font-medium text-[#64748B]">Customer: </span>
+                      <span className="font-semibold text-[#111827] break-all">
+                        {ap.customer_email || ap.customer_ref}
+                      </span>
+                      {ap.customer_id && (
+                        <span className="text-[11px] text-[#64748B] ml-1">(#{ap.customer_id})</span>
+                      )}
+                    </div>
                     {ap.stripe_charge_id && (
-                      <p className="text-[10px] text-[#64748B] font-mono">
+                      <p className="text-[11px] text-[#64748B] font-mono break-all">
                         Charge ID: {ap.stripe_charge_id}
                       </p>
                     )}
                     {ap.evidence?.customer_reason && (
-                      <p className="text-[11px] text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] line-clamp-2">
+                      <p className="text-xs text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] line-clamp-2">
                         "{ap.evidence.customer_reason}"
                       </p>
                     )}

@@ -166,7 +166,7 @@ export default function ApproveTokenView({ token }) {
           {approval.token_approver_email && (
             <div className="p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#111827] flex items-center justify-between">
               <span className="text-[#64748B]">Authorized Approver</span>
-              <span className="font-mono font-medium text-[#635BFF]">{approval.token_approver_email}</span>
+              <span className="font-medium text-[#635BFF]">{approval.token_approver_email}</span>
             </div>
           )}
 

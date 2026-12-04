@@ -292,7 +292,7 @@ export default function ActivityLogView({ onSelectTicket }) {
                 data.emails.map((e) => (
                   <tr key={e.id} className="hover:bg-[#F8FAFC] transition">
                     <td className="py-3.5 px-4 font-mono font-semibold text-[#64748B]">#{e.id}</td>
-                    <td className="py-3.5 px-4 font-mono text-[#111827]">{e.to_email}</td>
+                    <td className="py-3.5 px-4 text-[#111827]">{e.to_email}</td>
                     <td className="py-3.5 px-4 font-medium text-[#111827]">{e.subject}</td>
                     <td className="py-3.5 px-4 uppercase font-mono text-[#64748B] text-[10px]">{e.provider}</td>
                     <td className="py-3.5 px-4">

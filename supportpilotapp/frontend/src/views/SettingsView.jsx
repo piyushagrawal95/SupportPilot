@@ -406,15 +406,15 @@ export default function SettingsView() {
                 <th className="py-2.5 px-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2E8F0] font-mono">
+            <tbody className="divide-y divide-[#E2E8F0]">
               {data.team?.map((m) => (
                 <tr key={m.id} className="hover:bg-[#F8FAFC] transition">
-                  <td className="py-2.5 px-3 text-[#111827] font-sans font-semibold">{m.name}</td>
+                  <td className="py-2.5 px-3 text-[#111827] font-semibold">{m.name}</td>
                   <td className="py-2.5 px-3 text-[#64748B]">{m.email}</td>
                   <td className="py-2.5 px-3">
-                    <span className="capitalize font-semibold text-[#635BFF] font-sans">{m.role}</span>
+                    <span className="capitalize font-semibold text-[#635BFF]">{m.role}</span>
                   </td>
-                  <td className="py-2.5 px-3 font-sans">
+                  <td className="py-2.5 px-3">
                     <span
                       className={`text-[10px] px-2 py-0.5 rounded-full font-semibold uppercase border ${
                         m.availability === "available"

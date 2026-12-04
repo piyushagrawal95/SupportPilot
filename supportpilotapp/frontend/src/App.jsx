@@ -513,7 +513,7 @@ export default function App() {
                       </span>
                       <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
                     </div>
-                    <p className="text-xs text-[#64748B] font-mono mt-0.5 truncate">
+                    <p className="text-xs text-[#64748B] mt-0.5 truncate">
                       {newApprovalToast.customer_email || "Customer"}
                     </p>
                     <div className="mt-1.5 flex items-center gap-1.5">
@@ -571,7 +571,7 @@ export default function App() {
                       </span>
                       <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                     </div>
-                    <p className="text-[11px] text-[#64748B] font-mono mt-0.5 truncate">
+                    <p className="text-xs text-[#64748B] mt-0.5 truncate">
                       {newMessageToast.customer_email || "Customer"}
                     </p>
                     {newMessageToast.message && (
@@ -627,7 +627,7 @@ export default function App() {
                       <span className="font-semibold text-xs text-[#111827]">New Ticket #{newTicketToast.id}</span>
                       <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
                     </div>
-                    <p className="text-xs text-[#64748B] font-mono mt-0.5 truncate max-w-[200px]">
+                    <p className="text-xs text-[#64748B] mt-0.5 truncate max-w-[200px]">
                       {newTicketToast.customer_email || "Customer"}
                     </p>
                     <div className="mt-1.5 flex items-center gap-1.5">
