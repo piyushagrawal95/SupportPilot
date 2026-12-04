@@ -455,11 +455,10 @@ export default function SettingsView() {
           <div>
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <strong className="text-[#111827]">Stripe Test Mode</strong>
-              <span className="font-mono text-[#64748B]">sk_test_••••••••••••</span>
+              <strong className="text-[#111827]">Stripe Billing Gateway</strong>
             </div>
             <p className="text-[11px] text-[#64748B] mt-1">
-              Test mode enforced cleanly at configuration layer. No live funds are touched.
+              Connected and configured for payment, refund, and subscription operations.
             </p>
           </div>
           <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold uppercase text-[10px]">

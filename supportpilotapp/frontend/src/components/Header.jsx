@@ -4,7 +4,6 @@ import {
   Volume2,
   VolumeX,
   Radio,
-  Power,
   Eye,
   AlertCircle,
   Bell,
@@ -149,36 +148,11 @@ export default function Header({
           </h1>
         </div>
 
-        {overview && (
+        {overview?.auto_refunds_paused && (
           <div className="hidden xl:flex items-center gap-2 text-xs ml-2">
-            {overview.ai_enabled ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                AI Online
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-medium">
-                <Power className="h-3 w-3" />
-                AI Paused
-              </span>
-            )}
-
-            {overview.watching_mode && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-medium">
-                <Eye className="h-3 w-3" />
-                Watching Mode
-              </span>
-            )}
-
-            {overview.auto_refunds_paused && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-800 font-medium">
-                <AlertCircle className="h-3 w-3" />
-                Daily Cap Reached
-              </span>
-            )}
-
-            <span className="text-[#635BFF] font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 font-medium">
-              Stripe Test Mode
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-800 font-medium">
+              <AlertCircle className="h-3 w-3" />
+              Daily Cap Reached
             </span>
           </div>
         )}
