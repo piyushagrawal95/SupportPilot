@@ -14,8 +14,9 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
+import { Spinner, LoadingState } from "../components/ui";
 
-export default function ApprovalsView({ onSelectTicket }) {
+export default function ApprovalsView({ onSelectTicket, liveSignature }) {
   const { user, isApprover } = useAuth();
   const [approvals, setApprovals] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -25,20 +26,31 @@ export default function ApprovalsView({ onSelectTicket }) {
   const [reason, setReason] = useState("");
   const [errorMsg, setErrorMsg] = useState(null);
 
-  const fetchApprovals = async () => {
-    setLoading(true);
+  const fetchApprovals = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const data = await api.getApprovals(statusFilter);
       setApprovals(data);
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchApprovals();
+    fetchApprovals(false);
+  }, [statusFilter]);
+
+  useEffect(() => {
+    if (liveSignature !== undefined) {
+      fetchApprovals(true);
+    }
+  }, [liveSignature]);
+
+  useEffect(() => {
+    const timer = setInterval(() => fetchApprovals(true), 5000);
+    return () => clearInterval(timer);
   }, [statusFilter]);
 
   const openDecisionModal = (approval, decision) => {
@@ -106,7 +118,7 @@ export default function ApprovalsView({ onSelectTicket }) {
           </div>
 
           <button
-            onClick={fetchApprovals}
+            onClick={() => fetchApprovals(false)}
             title="Refresh"
             className="p-2 rounded-xl border border-[#E2E8F0] bg-white text-slate-600 hover:text-slate-900 hover:bg-blue-50 shadow-sm transition"
           >
@@ -125,9 +137,8 @@ export default function ApprovalsView({ onSelectTicket }) {
       {/* Approvals Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {loading ? (
-          <div className="col-span-full py-16 text-center text-slate-500 flex items-center justify-center gap-2">
-            <div className="h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-            <span>Loading approval queue…</span>
+          <div className="col-span-full">
+            <LoadingState message="Loading approval queue — please wait a moment…" />
           </div>
         ) : approvals.length === 0 ? (
           <div className="col-span-full py-16 text-center text-slate-500 bg-white rounded-2xl border border-[#E2E8F0] p-8 space-y-2 shadow-sm">
@@ -168,7 +179,7 @@ export default function ApprovalsView({ onSelectTicket }) {
                   <div className="bg-[#F8FAFC] rounded-xl p-3 border border-[#E2E8F0] space-y-1.5 mb-3">
                     <div className="flex justify-between items-baseline">
                       <span className="text-xs text-[#64748B] font-medium capitalize">
-                        {ap.action_type === "cancel_subscription" && ap.payload?.mode === "reactivate"
+                        {ap.action_type === "cancel_subscription" && ap.evidence?.mode === "reactivate"
                           ? "Reactivate Subscription"
                           : ap.action_type.replaceAll("_", " ")}
                       </span>
@@ -178,10 +189,16 @@ export default function ApprovalsView({ onSelectTicket }) {
                     </div>
                     <p className="text-[11px] text-[#64748B] font-mono truncate">
                       Customer: <strong className="text-[#111827]">{ap.customer_email || ap.customer_ref}</strong>
+                      {ap.customer_id ? ` (#${ap.customer_id})` : ""}
                     </p>
                     {ap.stripe_charge_id && (
                       <p className="text-[10px] text-[#64748B] font-mono">
                         Charge ID: {ap.stripe_charge_id}
+                      </p>
+                    )}
+                    {ap.evidence?.customer_reason && (
+                      <p className="text-[11px] text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] line-clamp-2">
+                        "{ap.evidence.customer_reason}"
                       </p>
                     )}
                   </div>
@@ -256,9 +273,10 @@ export default function ApprovalsView({ onSelectTicket }) {
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                   <span>
                     Confirm Approval —{" "}
-                    {decisionModal.ap?.action_type === "cancel_subscription" && decisionModal.ap?.payload?.mode === "reactivate"
+                    {decisionModal.approval?.action_type === "cancel_subscription" &&
+                    decisionModal.approval?.evidence?.mode === "reactivate"
                       ? "Reactivate Subscription"
-                      : (decisionModal.ap?.action_type || "Action").replaceAll("_", " ")}
+                      : (decisionModal.approval?.action_type || "Action").replaceAll("_", " ")}
                   </span>
                 </>
               ) : (
@@ -297,13 +315,18 @@ export default function ApprovalsView({ onSelectTicket }) {
                 <button
                   type="submit"
                   disabled={decidingId !== null}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 ${
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold text-white transition cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5 ${
                     decisionModal.decision === "approved"
                       ? "bg-emerald-600 hover:bg-emerald-700"
                       : "bg-rose-600 hover:bg-rose-700"
                   }`}
                 >
-                  {decidingId ? "Processing…" : `Confirm ${decisionModal.decision === "approved" ? "Approval" : "Rejection"}`}
+                  {decidingId && <Spinner size="xs" className="text-white" />}
+                  <span>
+                    {decidingId
+                      ? "Please wait a moment…"
+                      : `Confirm ${decisionModal.decision === "approved" ? "Approval" : "Rejection"}`}
+                  </span>
                 </button>
               </div>
             </form>

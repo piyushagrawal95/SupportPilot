@@ -18,11 +18,10 @@ from app.core.security import (
     create_access_token,
     create_scoped_token,
     decode_access_token,
-    decode_scoped_token,
     get_current_staff,
 )
 from app.db.pool import pool
-from app.services import audit, emailer, totp
+from app.services import audit, emailer
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -42,24 +41,8 @@ class LoginRequest(BaseModel):
     password: str
 
 
-class MfaLoginVerifyRequest(BaseModel):
-    mfa_token: str
-    code: str = Field(min_length=4, max_length=32)
-
-
-class MfaEnableRequest(BaseModel):
-    setup_token: str
-    code: str = Field(min_length=6, max_length=12)
-
-
-class MfaDisableRequest(BaseModel):
-    password: str
-    code: str = Field(min_length=4, max_length=32)
-
-
 class StepUpRequest(BaseModel):
     password: str | None = None
-    code: str | None = None
 
 
 class RefreshRequest(BaseModel):
@@ -298,7 +281,6 @@ def _issue_session(conn, user: dict, request: Request | None, response: Response
             "name": user["name"] or user["email"],
             "role": user["role"],
             "availability": user["availability"],
-            "mfa_enabled": bool(user.get("mfa_enabled", False)),
         },
     }
 
@@ -314,8 +296,7 @@ def login(req: LoginRequest, request: Request, response: Response):
     with pool.connection() as conn:
         user = conn.execute(
             "select id, auth_user_id, email, name, role, availability, password_hash, "
-            "coalesce(session_version, 1) as session_version, "
-            "coalesce(mfa_enabled, false) as mfa_enabled "
+            "coalesce(session_version, 1) as session_version "
             "from staff_users where lower(email) = %s",
             (email,),
         ).fetchone()
@@ -330,28 +311,6 @@ def login(req: LoginRequest, request: Request, response: Response):
 
         with _LOGIN_LOCK:
             _LOGIN_ATTEMPTS.pop(rate_key, None)
-
-        if user.get("mfa_enabled"):
-            mfa_token = create_scoped_token(
-                {"id": user["id"], "email": user["email"]},
-                purpose="mfa_challenge",
-                expires_delta=timedelta(minutes=5),
-            )
-            audit.record_audit(
-                pool,
-                actor_type="staff",
-                actor_id=user["id"],
-                actor_role=user["role"],
-                actor_email=user["email"],
-                action="login_mfa_challenge",
-                status="pending",
-                ip_address=client_ip,
-            )
-            return {
-                "mfa_required": True,
-                "mfa_token": mfa_token,
-                "user": {"email": user["email"], "name": user["name"] or user["email"]},
-            }
 
         conn.execute(
             "update staff_users set last_seen_at = now() where id = %s",
@@ -379,147 +338,6 @@ def login(req: LoginRequest, request: Request, response: Response):
         return session_payload
 
 
-@router.post("/login/mfa")
-def verify_mfa_login(req: MfaLoginVerifyRequest, request: Request, response: Response):
-    payload = decode_scoped_token(req.mfa_token, "mfa_challenge")
-    staff_id = payload.get("id")
-    client_ip = request.client.host if request.client else "unknown"
-
-    with pool.connection() as conn:
-        user = conn.execute(
-            "select id, auth_user_id, email, name, role, availability, "
-            "coalesce(session_version, 1) as session_version, "
-            "coalesce(mfa_enabled, false) as mfa_enabled, mfa_secret, mfa_recovery_hashes "
-            "from staff_users where id = %s",
-            (staff_id,),
-        ).fetchone()
-        if not user or not user["mfa_enabled"]:
-            raise HTTPException(status_code=401, detail="MFA challenge invalid")
-
-        secret = totp.unseal_secret(user.get("mfa_secret"), settings.jwt_secret)
-        verified = totp.verify_totp(secret, req.code)
-        used_recovery = False
-        if not verified:
-            used_recovery, remaining = totp.consume_recovery_code(user.get("mfa_recovery_hashes") or [], req.code)
-            verified = used_recovery
-            if used_recovery:
-                from psycopg.types.json import Jsonb
-                conn.execute(
-                    "update staff_users set mfa_recovery_hashes = %s where id = %s",
-                    (Jsonb(remaining), user["id"]),
-                )
-
-        if not verified:
-            audit.record_audit(
-                conn,
-                actor_type="staff",
-                actor_id=user["id"],
-                actor_role=user["role"],
-                actor_email=user["email"],
-                action="login_mfa_failed",
-                status="failed",
-                ip_address=client_ip,
-            )
-            raise HTTPException(status_code=401, detail="Invalid authenticator code or recovery code")
-
-        conn.execute("update staff_users set last_seen_at = now() where id = %s", (user["id"],))
-        session_payload = _issue_session(conn, dict(user), request, response)
-        audit.record_audit(
-            conn,
-            actor_type="staff",
-            actor_id=user["id"],
-            actor_role=user["role"],
-            actor_email=user["email"],
-            action="login_mfa_success",
-            status="ok",
-            ip_address=client_ip,
-            details={"used_recovery_code": used_recovery},
-        )
-        return session_payload
-
-
-@router.post("/mfa/setup")
-def mfa_setup(current_user: dict = Depends(get_current_staff)):
-    secret = totp.generate_totp_secret()
-    sealed = totp.seal_secret(secret, settings.jwt_secret)
-    setup_token = create_scoped_token(
-        {"id": current_user["id"], "sealed_secret": sealed},
-        purpose="mfa_setup",
-        expires_delta=timedelta(minutes=10),
-    )
-    return {
-        "secret": secret,
-        "otpauth_uri": totp.provisioning_uri(secret, current_user["email"]),
-        "setup_token": setup_token,
-    }
-
-
-@router.post("/mfa/enable")
-def mfa_enable(body: MfaEnableRequest, request: Request, current_user: dict = Depends(get_current_staff)):
-    from psycopg.types.json import Jsonb
-
-    payload = decode_scoped_token(body.setup_token, "mfa_setup")
-    if payload.get("id") != current_user["id"]:
-        raise HTTPException(status_code=403, detail="Setup token does not belong to current user")
-
-    sealed_secret = payload.get("sealed_secret")
-    secret = totp.unseal_secret(sealed_secret, settings.jwt_secret)
-    if not totp.verify_totp(secret, body.code):
-        raise HTTPException(status_code=400, detail="Invalid 6-digit authenticator code. Please try again.")
-
-    recovery_plain, recovery_hashes = totp.generate_recovery_codes(6)
-    with pool.connection() as conn:
-        conn.execute(
-            "update staff_users set mfa_enabled = true, mfa_secret = %s, mfa_recovery_hashes = %s where id = %s",
-            (sealed_secret, Jsonb(recovery_hashes), current_user["id"]),
-        )
-        audit.record_audit(
-            conn,
-            actor_type="staff",
-            actor_id=current_user["id"],
-            actor_role=current_user["role"],
-            actor_email=current_user["email"],
-            action="mfa_enabled",
-            status="ok",
-            ip_address=request.client.host if request.client else None,
-        )
-    return {"ok": True, "mfa_enabled": True, "recovery_codes": recovery_plain}
-
-
-@router.post("/mfa/disable")
-def mfa_disable(body: MfaDisableRequest, request: Request, current_user: dict = Depends(get_current_staff)):
-    with pool.connection() as conn:
-        user = conn.execute(
-            "select id, password_hash, mfa_secret, mfa_recovery_hashes from staff_users where id = %s",
-            (current_user["id"],),
-        ).fetchone()
-        if not user or not verify_password(user["password_hash"], body.password):
-            raise HTTPException(status_code=401, detail="Invalid password")
-        secret = totp.unseal_secret(user.get("mfa_secret"), settings.jwt_secret)
-        ok_code = totp.verify_totp(secret, body.code)
-        if not ok_code:
-            ok_code, _ = totp.consume_recovery_code(user.get("mfa_recovery_hashes") or [], body.code)
-        if not ok_code:
-            raise HTTPException(status_code=401, detail="Invalid authenticator code")
-
-        conn.execute(
-            "update staff_users set mfa_enabled = false, mfa_secret = null, mfa_recovery_hashes = '[]'::jsonb, "
-            "session_version = coalesce(session_version, 1) + 1 where id = %s",
-            (current_user["id"],),
-        )
-        audit.record_audit(
-            conn,
-            actor_type="staff",
-            actor_id=current_user["id"],
-            actor_role=current_user["role"],
-            actor_email=current_user["email"],
-            action="mfa_disabled",
-            status="ok",
-            ip_address=request.client.host if request.client else None,
-        )
-    return {"ok": True, "mfa_enabled": False}
-
-
 @router.post("/refresh")
 def refresh_session(
     request: Request,
@@ -538,7 +356,7 @@ def refresh_session(
         sess = conn.execute(
             "select s.id, s.staff_user_id, s.expires_at, s.revoked_at, "
             "u.auth_user_id, u.email, u.name, u.role, u.availability, "
-            "coalesce(u.session_version, 1) as session_version, coalesce(u.mfa_enabled, false) as mfa_enabled "
+            "coalesce(u.session_version, 1) as session_version "
             "from staff_sessions s join staff_users u on u.id = s.staff_user_id "
             "where s.refresh_token_hash = %s",
             (r_hash,),
@@ -561,7 +379,6 @@ def refresh_session(
             "role": sess["role"],
             "availability": sess["availability"],
             "session_version": sess["session_version"],
-            "mfa_enabled": sess["mfa_enabled"],
         }
         return _issue_session(conn, user_dict, request, response)
 
@@ -634,20 +451,14 @@ def step_up_auth(body: StepUpRequest, current_user: dict = Depends(get_current_s
     """Additional verification check for sensitive administrative actions."""
     with pool.connection() as conn:
         user = conn.execute(
-            "select id, password_hash, coalesce(mfa_enabled, false) as mfa_enabled, mfa_secret "
-            "from staff_users where id = %s",
+            "select id, password_hash from staff_users where id = %s",
             (current_user["id"],),
         ).fetchone()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    if user["mfa_enabled"]:
-        secret = totp.unseal_secret(user.get("mfa_secret"), settings.jwt_secret)
-        if not totp.verify_totp(secret, body.code):
-            raise HTTPException(status_code=401, detail="Valid 6-digit MFA code required for this action")
-    else:
-        if not body.password or not verify_password(user["password_hash"], body.password):
-            raise HTTPException(status_code=401, detail="Current password required for this action")
+    if not body.password or not verify_password(user["password_hash"], body.password):
+        raise HTTPException(status_code=401, detail="Current password required for this action")
 
     token = create_scoped_token({"id": current_user["id"]}, purpose="step_up", expires_delta=timedelta(minutes=5))
     return {"ok": True, "step_up_token": token, "expires_in_seconds": 300}
@@ -774,7 +585,6 @@ def register_admin(
                 "name": name,
                 "role": "admin",
                 "availability": "available",
-                "mfa_enabled": False,
             },
         }
 
@@ -834,7 +644,6 @@ def register_staff(req: RegisterStaffRequest):
             "name": name,
             "role": "agent",
             "availability": "away",
-            "mfa_enabled": False,
         },
     }
 
@@ -888,8 +697,7 @@ def get_me(current_user: dict = Depends(get_current_staff)):
     with pool.connection() as conn:
         conn.execute("update staff_users set last_seen_at = now() where id = %s", (current_user["id"],))
         user = conn.execute(
-            "select id, auth_user_id, email, name, role, availability, last_seen_at, "
-            "coalesce(mfa_enabled, false) as mfa_enabled "
+            "select id, auth_user_id, email, name, role, availability, last_seen_at "
             "from staff_users where id = %s",
             (current_user["id"],),
         ).fetchone()

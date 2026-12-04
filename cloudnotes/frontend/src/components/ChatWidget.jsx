@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { Spinner, LoadingNotice } from "./Spinner";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -51,6 +52,7 @@ export default function ChatWidget({ session, onBillingChange }) {
   const [lastMsgId, setLastMsgId] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0);
   const [chatContext, setChatContext] = useState(null);
+  const [restoring, setRestoring] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [errorRetry, setErrorRetry] = useState(null);
   const endRef = useRef(null);
@@ -138,74 +140,79 @@ export default function ChatWidget({ session, onBillingChange }) {
 
     let cancelled = false;
     async function restoreConversation() {
-      let tid = null;
-      const saved = localStorage.getItem(`cloudnotes_active_ticket_${uid}`);
-      if (saved && !Number.isNaN(Number(saved))) {
-        tid = Number(saved);
-      } else {
+      setRestoring(true);
+      try {
+        let tid = null;
+        const saved = localStorage.getItem(`cloudnotes_active_ticket_${uid}`);
+        if (saved && !Number.isNaN(Number(saved))) {
+          tid = Number(saved);
+        } else {
+          try {
+            const activeRes = await fetch(`${API}/chat/active`, {
+              headers: { Authorization: `Bearer ${session.access_token}` },
+            });
+            if (activeRes.ok) {
+              const activeData = await activeRes.json();
+              if (activeData?.ticket_id) {
+                tid = activeData.ticket_id;
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        if (!tid || cancelled) return;
+
         try {
-          const activeRes = await fetch(`${API}/chat/active`, {
+          const pollRes = await fetch(`${API}/chat/poll?ticket_id=${tid}&after_id=0`, {
             headers: { Authorization: `Bearer ${session.access_token}` },
           });
-          if (activeRes.ok) {
-            const activeData = await activeRes.json();
-            if (activeData?.ticket_id) {
-              tid = activeData.ticket_id;
+          if (!pollRes.ok) {
+            if (pollRes.status === 404 || pollRes.status === 403) {
+              localStorage.removeItem(`cloudnotes_active_ticket_${uid}`);
             }
+            return;
           }
+          const data = await pollRes.json();
+          if (cancelled) return;
+
+          persistTicketId(tid);
+          const loaded = [GREETING];
+          let maxId = 0;
+          const statusBadge = STATUS_LABEL[data.status];
+          const msgs = data.messages || [];
+          msgs.forEach((m, idx) => {
+            if (m.id > maxId) maxId = m.id;
+            const isLast = idx === msgs.length - 1;
+            if (m.sender === "customer") {
+              loaded.push({ id: m.id, from: "you", text: m.content });
+            } else if (m.sender === "agent") {
+              loaded.push({
+                id: m.id,
+                from: "agent",
+                agentName: data.agent_name || "Support Team",
+                text: m.content,
+              });
+            } else if (m.sender === "system") {
+              loaded.push({ id: m.id, from: "system", text: m.content });
+            } else {
+              if (!m.content?.trim()) return;   // purane khali AI messages na dikhao
+              loaded.push({
+                id: m.id,
+                from: "bot",
+                text: m.content,
+                badge: isLast ? statusBadge : undefined,
+              });
+            }
+          });
+          setMessages(loaded);
+          setLastMsgId(maxId);
         } catch {
-          // ignore
+          // ignore network restore failure
         }
-      }
-
-      if (!tid || cancelled) return;
-
-      try {
-        const pollRes = await fetch(`${API}/chat/poll?ticket_id=${tid}&after_id=0`, {
-          headers: { Authorization: `Bearer ${session.access_token}` },
-        });
-        if (!pollRes.ok) {
-          if (pollRes.status === 404 || pollRes.status === 403) {
-            localStorage.removeItem(`cloudnotes_active_ticket_${uid}`);
-          }
-          return;
-        }
-        const data = await pollRes.json();
-        if (cancelled) return;
-
-        persistTicketId(tid);
-        const loaded = [GREETING];
-        let maxId = 0;
-        const statusBadge = STATUS_LABEL[data.status];
-        const msgs = data.messages || [];
-        msgs.forEach((m, idx) => {
-          if (m.id > maxId) maxId = m.id;
-          const isLast = idx === msgs.length - 1;
-          if (m.sender === "customer") {
-            loaded.push({ id: m.id, from: "you", text: m.content });
-          } else if (m.sender === "agent") {
-            loaded.push({
-              id: m.id,
-              from: "agent",
-              agentName: data.agent_name || "Support Team",
-              text: m.content,
-            });
-          } else if (m.sender === "system") {
-            loaded.push({ id: m.id, from: "system", text: m.content });
-          } else {
-            if (!m.content?.trim()) return;   // purane khali AI messages na dikhao
-            loaded.push({
-              id: m.id,
-              from: "bot",
-              text: m.content,
-              badge: isLast ? statusBadge : undefined,
-            });
-          }
-        });
-        setMessages(loaded);
-        setLastMsgId(maxId);
-      } catch {
-        // ignore network restore failure
+      } finally {
+        if (!cancelled) setRestoring(false);
       }
     }
 
@@ -330,6 +337,14 @@ export default function ChatWidget({ session, onBillingChange }) {
       ];
     });
 
+    const slowTimer = setTimeout(() => {
+      patchBot((msg) =>
+        msg.pending && !msg.text
+          ? { ...msg, note: "Waking up server — please wait a moment…" }
+          : msg
+      );
+    }, 4000);
+
     try {
       const res = await fetch(`${API}/chat/message`, {
         method: "POST",
@@ -387,6 +402,8 @@ export default function ChatWidget({ session, onBillingChange }) {
     } catch {
       setErrorRetry({ message: t, requestId: localId, error: "Could not reach support. Check your connection and try again." });
       patchBot(() => ({ from: "bot", text: "Could not reach support. Check your connection and try again.", createdAt: new Date().toISOString() }));
+    } finally {
+      clearTimeout(slowTimer);
     }
     sendingRef.current = false;
     setSending(false);
@@ -470,9 +487,10 @@ export default function ChatWidget({ session, onBillingChange }) {
                   onClick={() => handleCardAction("request_human")}
                   disabled={actionBusy}
                   title="Transfer to a live human specialist"
-                  className="text-[11px] px-2 py-1 rounded-lg bg-[#635BFF] hover:bg-[#5248F5] text-white font-medium transition cursor-pointer disabled:opacity-50"
+                  className="text-[11px] px-2 py-1 rounded-lg bg-[#635BFF] hover:bg-[#5248F5] text-white font-medium transition cursor-pointer disabled:opacity-60 inline-flex items-center gap-1"
                 >
-                  Human
+                  {actionBusy && <Spinner size="xs" className="text-white" />}
+                  <span>{actionBusy ? "Wait…" : "Human"}</span>
                 </button>
               )}
               {ticketId && (
@@ -554,6 +572,9 @@ export default function ChatWidget({ session, onBillingChange }) {
 
           {/* Conversation Body */}
           <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4 bg-[#F8FAFC]" aria-live="polite">
+            {restoring && (
+              <LoadingNotice inline message="Restoring your support chat — please wait a moment…" />
+            )}
             {messages.map((m, i) => {
               if (m.from === "system") {
                 return (
@@ -643,9 +664,10 @@ export default function ChatWidget({ session, onBillingChange }) {
                               type="button"
                               disabled={actionBusy}
                               onClick={() => handleCardAction("reactivate_subscription")}
-                              className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] text-white text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
+                              className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] text-white text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
                             >
-                              {actionBusy ? "Updating…" : "Confirm Keep Active"}
+                              {actionBusy && <Spinner size="xs" className="text-white" />}
+                              <span>{actionBusy ? "Please wait…" : "Confirm Keep Active"}</span>
                             </button>
                             <button
                               type="button"
@@ -784,9 +806,10 @@ export default function ChatWidget({ session, onBillingChange }) {
             <button
               type="submit"
               disabled={!session || sending || !text.trim()}
-              className="rounded-xl bg-[#635BFF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5248F5] disabled:opacity-50 transition shadow-xs cursor-pointer"
+              className="rounded-xl bg-[#635BFF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5248F5] disabled:opacity-50 transition shadow-xs cursor-pointer inline-flex items-center gap-1.5"
             >
-              {sending ? "Sending…" : "Send"}
+              {sending && <Spinner size="xs" className="text-white" />}
+              <span>{sending ? "Please wait…" : "Send"}</span>
             </button>
           </form>
         </div>

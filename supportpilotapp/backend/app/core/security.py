@@ -76,10 +76,10 @@ def get_current_staff(
         )
 
     payload = decode_access_token(token)
-    if payload.get("purpose") in ("mfa_challenge", "mfa_setup"):
+    if payload.get("purpose"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="MFA verification required",
+            detail="Invalid verification token",
         )
 
     user_id = payload.get("id")
@@ -89,7 +89,7 @@ def get_current_staff(
     with pool.connection() as conn:
         user = conn.execute(
             "select id, auth_user_id, email, name, role, availability, "
-            "coalesce(session_version, 1) as session_version, coalesce(mfa_enabled, false) as mfa_enabled "
+            "coalesce(session_version, 1) as session_version "
             "from staff_users where id = %s",
             (user_id,),
         ).fetchone()

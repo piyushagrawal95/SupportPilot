@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { ScrollText, RefreshCw, Filter, Sparkles, UserCheck, User, Mail, DollarSign, ShieldAlert, CheckCircle2 } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
+import { LoadingState } from "../components/ui";
 
 export default function ActivityLogView({ onSelectTicket }) {
   const { isAdmin } = useAuth();
@@ -194,8 +195,8 @@ export default function ActivityLogView({ onSelectTicket }) {
             <tbody className="divide-y divide-[#E2E8F0]">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
-                    Loading activity records…
+                  <td colSpan={7}>
+                    <LoadingState message="Loading activity records — please wait a moment…" />
                   </td>
                 </tr>
               ) : data.actions.length === 0 ? (

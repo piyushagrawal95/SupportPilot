@@ -61,14 +61,17 @@ def list_approvals(
 
         sql = f"""
             select a.*,
+                   t.customer_id,
+                   a.ticket_id as conversation_id,
                    t.customer_ref,
                    t.stripe_customer_id,
                    t.use_case,
-                   c.email as customer_email,
+                   coalesce(c.email, c2.email) as customer_email,
                    su.name as decided_by_name
             from approvals a
             join tickets t on a.ticket_id = t.id
             left join customers c on t.customer_id = c.id
+            left join customers c2 on c2.cloudnotes_user_id::text = t.customer_ref
             left join staff_users su on a.decided_by = su.id
             where {where}
             order by a.created_at desc
@@ -85,14 +88,17 @@ def get_approval(approval_id: int, _: dict = Depends(get_current_staff)):
         row = conn.execute(
             """
             select a.*,
+                   t.customer_id,
+                   a.ticket_id as conversation_id,
                    t.customer_ref,
                    t.stripe_customer_id,
                    t.use_case,
-                   c.email as customer_email,
+                   coalesce(c.email, c2.email) as customer_email,
                    su.name as decided_by_name
             from approvals a
             join tickets t on a.ticket_id = t.id
             left join customers c on t.customer_id = c.id
+            left join customers c2 on c2.cloudnotes_user_id::text = t.customer_ref
             left join staff_users su on a.decided_by = su.id
             where a.id = %s
             """,
@@ -120,10 +126,12 @@ def decide_approval(
         conn.execute("select pg_advisory_lock(hashtext('approval_decide_' || %s))", (str(approval_id),))
         try:
             a = conn.execute(
-                "select a.*, t.stripe_customer_id, t.use_case, t.assigned_agent_id, c.email as customer_email "
+                "select a.*, coalesce(t.stripe_customer_id, c2.stripe_customer_id) as stripe_customer_id, "
+                "t.use_case, t.assigned_agent_id, coalesce(c.email, c2.email) as customer_email "
                 "from approvals a "
                 "join tickets t on a.ticket_id = t.id "
                 "left join customers c on t.customer_id = c.id "
+                "left join customers c2 on c2.cloudnotes_user_id::text = t.customer_ref "
                 "where a.id = %s",
                 (approval_id,),
             ).fetchone()
@@ -371,18 +379,24 @@ def decide_approval(
                         conn.commit()
                         result_payload = {"ok": False, "status": "execution_failed", "approval_status": new_app_status, "error": err_text}
                 else:
-                    # refund
-                    res = actions.execute_refund(
-                        pool,
-                        ticket_id=ticket_id,
-                        stripe_customer_id=a["stripe_customer_id"],
-                        charge_id=a["stripe_charge_id"],
-                        amount_cents=amount_cents,
-                        executed_by="ai_after_approval",
-                        approval_id=approval_id,
-                        use_case=a["use_case"],
-                        conn=conn,
-                    )
+                    # refund: strict backend validation before invoking Stripe refund execution
+                    if not a.get("stripe_charge_id") or not a.get("stripe_customer_id") or amount_cents <= 0:
+                        res = actions.ActionResult(
+                            "rejected",
+                            "Missing verified Stripe charge, customer ownership, or positive refund amount",
+                        )
+                    else:
+                        res = actions.execute_refund(
+                            pool,
+                            ticket_id=ticket_id,
+                            stripe_customer_id=a["stripe_customer_id"],
+                            charge_id=a["stripe_charge_id"],
+                            amount_cents=amount_cents,
+                            executed_by="ai_after_approval",
+                            approval_id=approval_id,
+                            use_case=a["use_case"],
+                            conn=conn,
+                        )
                     if res.status in ("done", "already_done"):
                         conn.execute(
                             """

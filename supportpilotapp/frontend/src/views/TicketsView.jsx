@@ -8,7 +8,7 @@ import {
   Inbox,
 } from "lucide-react";
 import { api } from "../api";
-import { Card, StatusBadge, EmptyState, Skeleton } from "../components/ui";
+import { Card, StatusBadge, EmptyState, LoadingState } from "../components/ui";
 
 export default function TicketsView({ onSelectTicket }) {
   const [tickets, setTickets] = useState([]);
@@ -251,16 +251,11 @@ export default function TicketsView({ onSelectTicket }) {
             </thead>
             <tbody className="divide-y divide-[#E2E8F0] text-xs">
               {loading ? (
-                Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>
-                    <td className="py-3.5 px-4"><Skeleton className="h-4 w-12" /></td>
-                    <td className="py-3.5 px-4"><Skeleton className="h-4 w-40" /></td>
-                    <td className="py-3.5 px-4"><Skeleton className="h-4 w-24" /></td>
-                    <td className="py-3.5 px-4"><Skeleton className="h-5 w-28 rounded-full" /></td>
-                    <td className="py-3.5 px-4"><Skeleton className="h-4 w-48" /></td>
-                    <td className="py-3.5 px-4"><Skeleton className="h-4 w-24 ml-auto" /></td>
-                  </tr>
-                ))
+                <tr>
+                  <td colSpan={6} className="p-6">
+                    <LoadingState message="Loading tickets — please wait a moment…" />
+                  </td>
+                </tr>
               ) : paginatedTickets.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="p-6">

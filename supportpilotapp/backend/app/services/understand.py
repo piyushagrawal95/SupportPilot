@@ -1,4 +1,6 @@
 import json
+import re
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -7,6 +9,36 @@ from app.services.llm import chat_completion, LLMError
 Intent = Literal["duplicate_charge", "cancel_subscription", "reactivate_subscription",
                  "refund_request", "failed_payment_help", "general_question", "chitchat",
                  "other", "unclear"]
+
+_AMOUNT_RE = re.compile(
+    r"(?:\$\s*(\d+(?:\.\d{1,2})?)|\b(?:usd|us\$)\s*(\d+(?:\.\d{1,2})?)\b|\b(\d+(?:\.\d{1,2})?)\s*(?:dollars?|usd)\b)",
+    re.IGNORECASE,
+)
+
+
+def extract_requested_amount_cents(text: str | None) -> int | None:
+    """Deterministically parses an explicit dollar refund amount from customer text (advisory only)."""
+    if not text:
+        return None
+    amounts: list[int] = []
+    for match in _AMOUNT_RE.finditer(text):
+        raw = next((g for g in match.groups() if g is not None), None)
+        if not raw:
+            continue
+        try:
+            cents = int((Decimal(raw) * 100).to_integral_value())
+            if cents > 0:
+                amounts.append(cents)
+        except (InvalidOperation, ValueError):
+            continue
+    if len(amounts) == 1:
+        return amounts[0]
+    if len(amounts) > 1:
+        distinct = list(dict.fromkeys(amounts))
+        if len(distinct) == 1:
+            return distinct[0]
+    return None
+
 
 class Understanding(BaseModel):
     """LLM ka output. Isme amount/charge id/ email jaisa kuch nahi hota"""
@@ -20,6 +52,7 @@ class Understanding(BaseModel):
     asks_about_other_account: bool = False
     question_for_customer: str | None = None   # details kam hon to ye sawal poocho
     llm_unavailable: bool = False
+    requested_amount_cents: int | None = None
 
     @field_validator("intents", mode="before")
     @classmethod
@@ -103,12 +136,14 @@ def understand(history: list[dict], new_message: str, raise_on_error: bool = Fal
     messages = [{"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt}]
 
+    parsed_amount = extract_requested_amount_cents(new_message)
     last_err: Exception | None = None
     saw_llm_error = False
     for _ in range(2):   # 2 koshish, phir fallback
         try:
             raw = chat_completion(messages, json_mode=True, max_tokens=1000)
-            return _parse(raw)
+            u = _parse(raw)
+            return u.model_copy(update={"requested_amount_cents": parsed_amount})
         except LLMError as e:
             last_err = e
             saw_llm_error = True
@@ -120,5 +155,5 @@ def understand(history: list[dict], new_message: str, raise_on_error: bool = Fal
     if raise_on_error and last_err is not None:
         raise last_err
     if saw_llm_error:
-        return Understanding(intents=["unclear"], llm_unavailable=True)
-    return Understanding(intents=["unclear"])
+        return Understanding(intents=["unclear"], llm_unavailable=True, requested_amount_cents=parsed_amount)
+    return Understanding(intents=["unclear"], requested_amount_cents=parsed_amount)

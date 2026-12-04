@@ -1,4 +1,4 @@
-"""Security, Staff MFA, session revocation, RBAC, webhook audit, and interactive confirm-action tests."""
+"""Security, session revocation, RBAC, webhook audit, and interactive confirm-action tests."""
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.core.security import create_access_token, create_scoped_token, get_current_staff
 from app.main import app
-from app.services import audit, totp
+from app.services import audit
 
 
 def _mock_pool(mocker, target_module: str, conn):
@@ -16,27 +16,6 @@ def _mock_pool(mocker, target_module: str, conn):
     mock_pool.connection.return_value.__enter__.return_value = conn
     mocker.patch(target_module, mock_pool)
     return mock_pool
-
-
-def test_totp_sealing_verification_and_recovery_codes():
-    secret = totp.generate_totp_secret()
-    sealed = totp.seal_secret(secret, "test-jwt-secret")
-    assert sealed.startswith("enc1:")
-    assert secret not in sealed
-    assert totp.unseal_secret(sealed, "test-jwt-secret") == secret
-    assert totp.unseal_secret(sealed, "wrong-secret") is None
-
-    code = totp.current_totp(secret)
-    assert totp.verify_totp(secret, code) is True
-    assert totp.verify_totp(secret, "000000") is False or code == "000000"
-
-    plain_codes, hashes = totp.generate_recovery_codes(4)
-    assert len(plain_codes) == 4
-    ok, remaining = totp.consume_recovery_code(hashes, plain_codes[1])
-    assert ok is True
-    assert len(remaining) == 3
-    ok_again, _ = totp.consume_recovery_code(remaining, plain_codes[1])
-    assert ok_again is False
 
 
 def test_audit_masks_secrets_and_detects_prompt_injection():
@@ -71,7 +50,6 @@ def test_session_version_mismatch_invalidates_token(mocker):
         "role": "admin",
         "availability": "available",
         "session_version": 2,  # Bumped after password reset / logout-all
-        "mfa_enabled": False,
     }
     _mock_pool(mocker, "app.core.security.pool", conn)
 
@@ -81,18 +59,16 @@ def test_session_version_mismatch_invalidates_token(mocker):
     assert exc.value.status_code == 401
 
 
-def test_mfa_challenge_token_cannot_access_protected_routes_directly():
-    mfa_tok = create_scoped_token({"id": 1, "email": "admin@test.com"}, purpose="mfa_challenge", expires_delta=__import__("datetime").timedelta(minutes=5))
+def test_scoped_token_cannot_access_protected_routes_directly():
+    step_tok = create_scoped_token({"id": 1, "email": "admin@test.com"}, purpose="step_up", expires_delta=__import__("datetime").timedelta(minutes=5))
     client = TestClient(app)
-    res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {mfa_tok}"})
+    res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {step_tok}"})
     assert res.status_code == 401
 
 
-def test_mfa_login_flow_with_valid_totp_sets_cookies(mocker):
+def test_standard_login_sets_cookies(mocker):
     from app.api.auth import hash_password
 
-    secret = totp.generate_totp_secret()
-    sealed = totp.seal_secret(secret, settings.jwt_secret)
     pw_hash = hash_password("StrongPass!1")
 
     conn = MagicMock()
@@ -107,37 +83,18 @@ def test_mfa_login_flow_with_valid_totp_sets_cookies(mocker):
             "availability": "available",
             "password_hash": pw_hash,
             "session_version": 1,
-            "mfa_enabled": True,
         },  # staff_users login lookup
-        {
-            "id": 7,
-            "auth_user_id": "77777777-7777-7777-7777-777777777777",
-            "email": "secadmin@cloudnotes.com",
-            "name": "Sec Admin",
-            "role": "admin",
-            "availability": "available",
-            "session_version": 1,
-            "mfa_enabled": True,
-            "mfa_secret": sealed,
-            "mfa_recovery_hashes": [],
-        },  # staff_users MFA verify lookup
     ]
     _mock_pool(mocker, "app.api.auth.pool", conn)
     mocker.patch("app.api.auth.audit.record_audit")
 
     client = TestClient(app)
-    r1 = client.post("/api/auth/login", json={"email": "secadmin@cloudnotes.com", "password": "StrongPass!1"})
-    assert r1.status_code == 200
-    d1 = r1.json()
-    assert d1["mfa_required"] is True
-    assert d1["mfa_token"]
-
-    r2 = client.post("/api/auth/login/mfa", json={"mfa_token": d1["mfa_token"], "code": totp.current_totp(secret)})
-    assert r2.status_code == 200
-    d2 = r2.json()
-    assert d2["token"]
-    assert d2["refresh_token"]
-    assert "sp_access=" in (r2.headers.get("set-cookie") or "")
+    r = client.post("/api/auth/login", json={"email": "secadmin@cloudnotes.com", "password": "StrongPass!1"})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["token"]
+    assert d["refresh_token"]
+    assert "sp_access=" in (r.headers.get("set-cookie") or "")
 
 
 def test_rbac_blocks_agent_and_viewer_from_restricted_security_routes(mocker):

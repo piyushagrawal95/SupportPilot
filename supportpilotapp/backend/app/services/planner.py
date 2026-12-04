@@ -90,7 +90,7 @@ class Plan:
 
 def plan_refund(intent: str, charges: list[ChargeFacts], history: CustomerHistory,
                 limits: Limits, now: datetime, wants_immediate: bool = False,
-                target_period: str = "latest") -> Plan:
+                target_period: str = "latest", requested_amount_cents: int | None = None) -> Plan:
     """Stripe ke facts se kaunsa charge chunna hai, phir policy.py se faisla.
     charges naye-se-purane order me aate hain (stripe_facts.fetch_charge_facts)."""
     if intent == "reactivate_subscription":
@@ -111,7 +111,11 @@ def plan_refund(intent: str, charges: list[ChargeFacts], history: CustomerHistor
             charge = charges[1]               # pichle mahine / previous payment
         else:
             charge = charges[0]               # sabse naya payment
-        return Plan("decide", charge, decide_refund_request(charge, history, limits, now))
+        return Plan(
+            "decide",
+            charge,
+            decide_refund_request(charge, history, limits, now, requested_amount_cents=requested_amount_cents),
+        )
 
     if intent == "cancel_subscription":
         charge = charges[0]

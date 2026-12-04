@@ -37,17 +37,6 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     const res = await api.login(email, password);
-    if (res.mfa_required) {
-      return { mfaRequired: true, mfaToken: res.mfa_token, user: res.user };
-    }
-    localStorage.setItem("last_activity_at", String(Date.now()));
-    setToken(res.token);
-    setUser(res.user);
-    return res.user;
-  };
-
-  const verifyMfaLogin = async (mfaToken, code) => {
-    const res = await api.verifyMfaLogin(mfaToken, code);
     localStorage.setItem("last_activity_at", String(Date.now()));
     setToken(res.token);
     setUser(res.user);
@@ -108,7 +97,6 @@ export function AuthProvider({ children }) {
         user,
         loading,
         login,
-        verifyMfaLogin,
         refreshUser,
         registerAdmin,
         registerStaff,

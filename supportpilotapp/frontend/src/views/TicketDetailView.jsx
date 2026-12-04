@@ -15,7 +15,7 @@ import {
   Mail,
 } from "lucide-react";
 import { api } from "../api";
-import { Card, StatusBadge, Button, Skeleton, Modal } from "../components/ui";
+import { Card, StatusBadge, Button, Skeleton, Modal, Spinner, LoadingState } from "../components/ui";
 
 const SYSTEM_STATUSES = ["resolved_by_ai", "waiting_for_approval", "waiting_for_agent"];
 
@@ -26,6 +26,8 @@ export default function TicketDetailView({ ticketId, onBack }) {
   const [sending, setSending] = useState(false);
   const [flagReason, setFlagReason] = useState("");
   const [flagOpen, setFlagOpen] = useState(false);
+  const [flagBusy, setFlagBusy] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
   const [takeoverBusy, setTakeoverBusy] = useState(false);
 
   const fetchTicket = async () => {
@@ -75,7 +77,8 @@ export default function TicketDetailView({ ticketId, onBack }) {
 
   const handleFlagWrong = async (e) => {
     e.preventDefault();
-    if (!flagReason.trim()) return;
+    if (!flagReason.trim() || flagBusy) return;
+    setFlagBusy(true);
     try {
       await api.flagTicketWrong(ticketId, flagReason.trim());
       setFlagOpen(false);
@@ -83,21 +86,28 @@ export default function TicketDetailView({ ticketId, onBack }) {
       await fetchTicket();
     } catch (err) {
       alert(err.message);
+    } finally {
+      setFlagBusy(false);
     }
   };
 
   const handleStatusChange = async (status) => {
+    if (statusBusy) return;
+    setStatusBusy(true);
     try {
       await api.updateTicketStatus(ticketId, status);
       await fetchTicket();
     } catch (err) {
       alert(err.message);
+    } finally {
+      setStatusBusy(false);
     }
   };
 
   if (loading || !data) {
     return (
       <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-5">
+        <LoadingState inline message="Loading ticket details — please wait a moment…" />
         <div className="flex items-center gap-3">
           <Skeleton className="h-9 w-9 rounded-xl" />
           <div className="space-y-2">
@@ -190,8 +200,8 @@ export default function TicketDetailView({ ticketId, onBack }) {
           <div className="flex items-center gap-2 flex-wrap">
             {!ticket.assigned_agent_id ? (
               <Button onClick={handleTakeover} disabled={takeoverBusy} size="sm">
-                <Headphones className="h-3.5 w-3.5" />
-                <span>{takeoverBusy ? "Assigning…" : "Take Over Ticket"}</span>
+                {takeoverBusy ? <Spinner size="xs" className="text-white" /> : <Headphones className="h-3.5 w-3.5" />}
+                <span>{takeoverBusy ? "Please wait…" : "Take Over Ticket"}</span>
               </Button>
             ) : (
               <span className="text-xs font-medium text-[#111827] bg-[#F8FAFC] px-3 py-1.5 rounded-xl border border-[#E2E8F0] inline-flex items-center gap-1.5">
@@ -204,8 +214,9 @@ export default function TicketDetailView({ ticketId, onBack }) {
 
             <select
               value={ticket.status}
+              disabled={statusBusy}
               onChange={(e) => handleStatusChange(e.target.value)}
-              className="bg-white border border-[#E2E8F0] rounded-xl px-3 py-1.5 text-xs font-medium text-[#111827] focus:outline-none focus:border-[#635BFF]"
+              className="bg-white border border-[#E2E8F0] rounded-xl px-3 py-1.5 text-xs font-medium text-[#111827] focus:outline-none focus:border-[#635BFF] disabled:opacity-60"
             >
               {SYSTEM_STATUSES.includes(ticket.status) && (
                 <option value={ticket.status} disabled>
@@ -355,8 +366,8 @@ export default function TicketDetailView({ ticketId, onBack }) {
               className="flex-1 bg-white border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs text-[#111827] placeholder-[#64748B] focus:outline-none focus:border-[#635BFF]"
             />
             <Button type="submit" disabled={!replyText.trim() || sending}>
-              <Send className="h-3.5 w-3.5" />
-              <span>{sending ? "Sending…" : "Send Reply"}</span>
+              {sending ? <Spinner size="xs" className="text-white" /> : <Send className="h-3.5 w-3.5" />}
+              <span>{sending ? "Please wait…" : "Send Reply"}</span>
             </Button>
           </form>
         </Card>
@@ -627,11 +638,18 @@ export default function TicketDetailView({ ticketId, onBack }) {
             className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3 text-xs text-[#111827] placeholder-[#64748B] focus:outline-none focus:border-[#635BFF] focus:bg-white"
           />
           <div className="flex gap-2 justify-end">
-            <Button variant="secondary" onClick={() => setFlagOpen(false)}>
+            <Button variant="secondary" disabled={flagBusy} onClick={() => setFlagOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="danger">
-              Submit Flag
+            <Button type="submit" variant="danger" disabled={flagBusy}>
+              {flagBusy ? (
+                <>
+                  <Spinner size="xs" className="text-white" />
+                  <span>Please wait…</span>
+                </>
+              ) : (
+                "Submit Flag"
+              )}
             </Button>
           </div>
         </form>

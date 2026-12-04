@@ -18,6 +18,7 @@ import DecisionLogView from "./views/DecisionLogView";
 import ApproveTokenView from "./views/ApproveTokenView";
 import ResetPasswordView from "./views/ResetPasswordView";
 import { api } from "./api";
+import { LoadingState } from "./components/ui";
 import { initScrollReveal } from "./utils/scrollReveal";
 
 // Web Audio API beep sound for live chat notification
@@ -354,12 +355,10 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
-        <div className="flex items-center gap-3 text-[#64748B]">
-          <div className="h-5 w-5 border-2 border-[#635BFF] border-t-transparent rounded-full animate-spin" />
-          <span className="font-medium text-sm">Initializing SupportPilot…</span>
-        </div>
-      </div>
+      <LoadingState
+        fullScreen
+        message="Initializing SupportPilot — please wait a moment…"
+      />
     );
   }
 
@@ -473,7 +472,10 @@ export default function App() {
           )}
 
           {activeTab === "approvals" && (
-            <ApprovalsView onSelectTicket={handleSelectTicket} />
+            <ApprovalsView
+              onSelectTicket={handleSelectTicket}
+              liveSignature={`${pendingApprovals.length}:${pendingApprovals[0]?.id || 0}`}
+            />
           )}
 
           {activeTab === "users" && <UsersView />}

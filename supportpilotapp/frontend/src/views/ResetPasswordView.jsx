@@ -105,9 +105,16 @@ export default function ResetPasswordView({ token }) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition flex items-center justify-center gap-2"
+            className="w-full py-2.5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition flex items-center justify-center gap-2"
           >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save New Password"}
+            {loading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Please wait a moment…</span>
+              </>
+            ) : (
+              "Save New Password"
+            )}
           </button>
         </form>
       </div>

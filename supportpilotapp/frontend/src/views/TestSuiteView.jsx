@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { FlaskConical, Play, CheckCircle2, XCircle, AlertCircle, Shield, RefreshCw } from "lucide-react";
 import { api } from "../api";
+import { Spinner, LoadingState } from "../components/ui";
 
 export default function TestSuiteView() {
   const [suiteData, setSuiteData] = useState(null);
@@ -61,10 +62,10 @@ export default function TestSuiteView() {
           type="button"
           onClick={runSuite}
           disabled={running}
-          className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold shadow-sm transition flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+          className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold shadow-sm transition flex items-center gap-2 disabled:opacity-60 cursor-pointer"
         >
-          <Play className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
-          <span>{running ? "Executing 33 Scenarios…" : "Re-run Verification Suite"}</span>
+          {running ? <Spinner size="xs" className="text-white" /> : <Play className="h-3.5 w-3.5" />}
+          <span>{running ? "Please wait a moment…" : "Re-run Verification Suite"}</span>
         </button>
       </div>
 
@@ -118,6 +119,9 @@ export default function TestSuiteView() {
 
       {/* Test Scenarios Table */}
       <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+        {running && !suiteData ? (
+          <LoadingState message="Executing 33 verification scenarios — please wait a moment…" />
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs min-w-[760px]">
             <thead>
@@ -159,6 +163,7 @@ export default function TestSuiteView() {
             </tbody>
           </table>
         </div>
+        )}
       </div>
     </div>
   );

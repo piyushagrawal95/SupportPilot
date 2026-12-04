@@ -20,11 +20,10 @@ import {
   Ticket,
   Menu,
   Search,
-  KeyRound,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../api";
-import PasswordInput from "./PasswordInput";
+import { Spinner } from "./ui";
 
 export default function Header({
   title,
@@ -38,19 +37,12 @@ export default function Header({
   onNavigate,
   onOpenMobileNav,
 }) {
-  const { user, logout, logoutAll, refreshUser, updateAvailability } = useAuth();
+  const { user, logout, logoutAll, updateAvailability } = useAuth();
   const [updatingAvail, setUpdatingAvail] = useState(false);
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
-  const [securityModalOpen, setSecurityModalOpen] = useState(false);
-  const [mfaSetup, setMfaSetup] = useState(null);
-  const [mfaCode, setMfaCode] = useState("");
-  const [mfaPassword, setMfaPassword] = useState("");
-  const [recoveryCodes, setRecoveryCodes] = useState(null);
-  const [secBusy, setSecBusy] = useState(false);
-  const [secErr, setSecErr] = useState(null);
   const [targetRole, setTargetRole] = useState("approver");
   const [upgradeReason, setUpgradeReason] = useState("");
   const [submittingUpgrade, setSubmittingUpgrade] = useState(false);
@@ -379,42 +371,19 @@ export default function Header({
 
                 <button
                   type="button"
+                  disabled={updatingAvail}
                   onClick={toggleAvailability}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-[#111827] hover:bg-slate-50 transition"
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-[#111827] hover:bg-slate-50 transition disabled:opacity-60"
                 >
                   <div className="flex items-center gap-2">
-                    <span className={`h-2 w-2 rounded-full ${isAvailable ? "bg-emerald-500" : "bg-slate-400"}`} />
-                    <span>Set {isAvailable ? "Away" : "Available"}</span>
+                    {updatingAvail ? (
+                      <Spinner size="xs" className="text-[#635BFF]" />
+                    ) : (
+                      <span className={`h-2 w-2 rounded-full ${isAvailable ? "bg-emerald-500" : "bg-slate-400"}`} />
+                    )}
+                    <span>{updatingAvail ? "Updating…" : `Set ${isAvailable ? "Away" : "Available"}`}</span>
                   </div>
                   <span className="text-[10px] uppercase font-mono text-[#64748B]">{user?.availability}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    setSecErr(null);
-                    setMfaSetup(null);
-                    setRecoveryCodes(null);
-                    setMfaCode("");
-                    setMfaPassword("");
-                    setSecurityModalOpen(true);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-[#111827] hover:bg-slate-50 transition"
-                >
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="h-3.5 w-3.5 text-[#635BFF]" />
-                    <span>Security & MFA</span>
-                  </div>
-                  <span
-                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full border ${
-                      user?.mfa_enabled
-                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        : "bg-slate-100 text-[#64748B] border-[#E2E8F0]"
-                    }`}
-                  >
-                    {user?.mfa_enabled ? "MFA ON" : "OFF"}
-                  </span>
                 </button>
 
                 <div className="my-1 border-t border-[#E2E8F0]" />
@@ -423,9 +392,21 @@ export default function Header({
                   type="button"
                   onClick={() => {
                     setProfileOpen(false);
+                    logoutAll();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#64748B] hover:text-[#111827] hover:bg-slate-50 transition cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out All Devices</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
                     logout();
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span>Sign Out</span>
@@ -487,188 +468,20 @@ export default function Header({
                     <button
                       type="submit"
                       disabled={submittingUpgrade}
-                      className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white shadow-sm disabled:opacity-50"
+                      className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white shadow-sm disabled:opacity-60 inline-flex items-center gap-1.5"
                     >
-                      {submittingUpgrade ? "Submitting…" : "Send Request"}
+                      {submittingUpgrade ? (
+                        <>
+                          <Spinner size="xs" className="text-white" />
+                          <span>Please wait…</span>
+                        </>
+                      ) : (
+                        "Send Request"
+                      )}
                     </button>
                   </div>
                 </form>
               )}
-            </div>
-          </div>,
-          document.body
-        )}
-
-      {securityModalOpen &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-6 shadow-xl text-[#111827] space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-semibold text-[#111827]">Account Security & Staff MFA</h3>
-                  <p className="text-xs text-[#64748B] mt-0.5">
-                    Protect your SupportPilot account with an authenticator app (TOTP) or sign out all active devices.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSecurityModalOpen(false)}
-                  className="text-xs text-[#64748B] hover:text-[#111827] p-1 rounded-lg hover:bg-slate-100"
-                >
-                  ✕
-                </button>
-              </div>
-
-              {secErr && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{secErr}</div>
-              )}
-
-              {recoveryCodes ? (
-                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
-                  <p className="font-semibold text-emerald-800">MFA Enabled! Save these one-time recovery codes:</p>
-                  <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] bg-white p-2.5 rounded-lg border border-emerald-200">
-                    {recoveryCodes.map((c) => (
-                      <span key={c}>{c}</span>
-                    ))}
-                  </div>
-                </div>
-              ) : user?.mfa_enabled ? (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    setSecBusy(true);
-                    setSecErr(null);
-                    try {
-                      await api.disableMfa(mfaPassword, mfaCode.trim());
-                      await refreshUser();
-                      setMfaPassword("");
-                      setMfaCode("");
-                    } catch (err) {
-                      setSecErr(err.message);
-                    } finally {
-                      setSecBusy(false);
-                    }
-                  }}
-                  className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#111827]">Authenticator MFA</span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold text-[10px]">
-                      ENABLED
-                    </span>
-                  </div>
-                  <PasswordInput
-                    required
-                    value={mfaPassword}
-                    onChange={(e) => setMfaPassword(e.target.value)}
-                    placeholder="Current password"
-                    className="w-full bg-white border border-[#E2E8F0] rounded-xl py-2 text-xs text-[#111827]"
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={mfaCode}
-                    onChange={(e) => setMfaCode(e.target.value)}
-                    placeholder="6-digit authenticator code"
-                    className="w-full bg-white border border-[#E2E8F0] rounded-xl px-3 py-2 text-xs font-mono text-[#111827]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={secBusy}
-                    className="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold"
-                  >
-                    {secBusy ? "Disabling…" : "Disable MFA"}
-                  </button>
-                </form>
-              ) : !mfaSetup ? (
-                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between gap-3 text-xs">
-                  <div>
-                    <p className="font-semibold text-[#111827]">Authenticator App (TOTP)</p>
-                    <p className="text-[#64748B] text-[11px] mt-0.5">Recommended for Admins, Approvers & Agents</p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={secBusy}
-                    onClick={async () => {
-                      setSecBusy(true);
-                      setSecErr(null);
-                      try {
-                        const data = await api.setupMfa();
-                        setMfaSetup(data);
-                      } catch (err) {
-                        setSecErr(err.message);
-                      } finally {
-                        setSecBusy(false);
-                      }
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] text-white font-semibold shrink-0 cursor-pointer"
-                  >
-                    {secBusy ? "Preparing…" : "Set Up MFA"}
-                  </button>
-                </div>
-              ) : (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    setSecBusy(true);
-                    setSecErr(null);
-                    try {
-                      const res = await api.enableMfa(mfaSetup.setup_token, mfaCode.trim());
-                      setRecoveryCodes(res.recovery_codes || []);
-                      setMfaSetup(null);
-                      setMfaCode("");
-                      await refreshUser();
-                    } catch (err) {
-                      setSecErr(err.message);
-                    } finally {
-                      setSecBusy(false);
-                    }
-                  }}
-                  className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3 text-xs"
-                >
-                  <p className="font-semibold text-[#111827]">1. Add this key in Google Authenticator / Authy:</p>
-                  <div className="p-2.5 rounded-lg bg-white border border-[#E2E8F0] font-mono text-xs select-all break-all text-[#635BFF] font-bold">
-                    {mfaSetup.secret}
-                  </div>
-                  <p className="text-[11px] text-[#64748B]">2. Enter the 6-digit verification code shown in your app:</p>
-                  <input
-                    type="text"
-                    required
-                    value={mfaCode}
-                    onChange={(e) => setMfaCode(e.target.value)}
-                    placeholder="123456"
-                    className="w-full bg-white border border-[#E2E8F0] rounded-xl px-3 py-2 text-xs font-mono text-[#111827]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={secBusy}
-                    className="w-full py-2 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] text-white font-semibold"
-                  >
-                    {secBusy ? "Verifying…" : "Verify & Enable MFA"}
-                  </button>
-                </form>
-              )}
-
-              <div className="pt-2 border-t border-[#E2E8F0] flex items-center justify-between gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSecurityModalOpen(false);
-                    logoutAll();
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold cursor-pointer"
-                >
-                  Sign Out All Devices
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSecurityModalOpen(false)}
-                  className="px-3.5 py-2 rounded-xl border border-[#E2E8F0] bg-white hover:bg-slate-50 font-semibold text-[#111827] cursor-pointer"
-                >
-                  Done
-                </button>
-              </div>
             </div>
           </div>,
           document.body

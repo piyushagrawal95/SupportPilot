@@ -21,6 +21,7 @@ import { useAuth } from "../context/AuthContext";
 import PasswordChecklist from "../components/PasswordChecklist";
 import PasswordInput from "../components/PasswordInput";
 import { checkPasswordRules, PASSWORD_POLICY_MESSAGE } from "../utils/passwordRules";
+import { Spinner, LoadingState } from "../components/ui";
 
 export default function SettingsView() {
   const { isAdmin, user } = useAuth();
@@ -47,6 +48,7 @@ export default function SettingsView() {
 
   // Team Member modal
   const [memberModal, setMemberModal] = useState(false);
+  const [addingMember, setAddingMember] = useState(false);
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState("agent");
@@ -115,10 +117,12 @@ export default function SettingsView() {
 
   const handleAddMember = async (e) => {
     e.preventDefault();
+    if (addingMember) return;
     if (!checkPasswordRules(newPassword).isValid) {
       alert(PASSWORD_POLICY_MESSAGE);
       return;
     }
+    setAddingMember(true);
     try {
       await api.addTeamMember({
         name: newName,
@@ -133,6 +137,8 @@ export default function SettingsView() {
       await fetchSettings();
     } catch (err) {
       alert(err.message);
+    } finally {
+      setAddingMember(false);
     }
   };
 
@@ -164,10 +170,7 @@ export default function SettingsView() {
   if (loading || !data) {
     return (
       <div className="p-8 flex items-center justify-center min-h-[50vh]">
-        <div className="flex items-center gap-3 text-slate-500">
-          <div className="h-5 w-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-          <span>Loading system configuration…</span>
-        </div>
+        <LoadingState message="Loading system configuration — please wait a moment…" />
       </div>
     );
   }
@@ -367,10 +370,10 @@ export default function SettingsView() {
           <button
             type="submit"
             disabled={saving}
-            className="px-5 py-2.5 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold shadow-sm transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            className="px-5 py-2.5 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold shadow-sm transition flex items-center gap-2 cursor-pointer disabled:opacity-60"
           >
-            <Save className="h-4 w-4" />
-            <span>{saving ? "Saving Changes…" : "Save Policy Changes"}</span>
+            {saving ? <Spinner size="xs" className="text-white" /> : <Save className="h-4 w-4" />}
+            <span>{saving ? "Please wait a moment…" : "Save Policy Changes"}</span>
           </button>
         </div>
       </form>
@@ -560,9 +563,11 @@ export default function SettingsView() {
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white cursor-pointer"
+                    disabled={addingMember}
+                    className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
                   >
-                    Add Member
+                    {addingMember && <Spinner size="xs" className="text-white" />}
+                    <span>{addingMember ? "Please wait…" : "Add Member"}</span>
                   </button>
                 </div>
               </form>

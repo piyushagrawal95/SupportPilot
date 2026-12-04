@@ -19,6 +19,7 @@ import { useAuth } from "../context/AuthContext";
 import PasswordChecklist from "../components/PasswordChecklist";
 import PasswordInput from "../components/PasswordInput";
 import { checkPasswordRules, PASSWORD_POLICY_MESSAGE } from "../utils/passwordRules";
+import { Spinner, LoadingState } from "../components/ui";
 
 export default function UsersView() {
   const { user } = useAuth();
@@ -31,12 +32,14 @@ export default function UsersView() {
 
   // Add staff modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [addingStaff, setAddingStaff] = useState(false);
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState("agent");
   const [newPassword, setNewPassword] = useState("");
 
   const loadData = async (query = "") => {
+    setLoading(true);
     try {
       const res = await api.getUsersOverview(query);
       setData(res);
@@ -98,10 +101,12 @@ export default function UsersView() {
 
   const handleAddStaffSubmit = async (e) => {
     e.preventDefault();
+    if (addingStaff) return;
     if (!checkPasswordRules(newPassword).isValid) {
       alert(PASSWORD_POLICY_MESSAGE);
       return;
     }
+    setAddingStaff(true);
     try {
       await api.addTeamMember({
         name: newName,
@@ -118,6 +123,8 @@ export default function UsersView() {
       await loadData(search);
     } catch (err) {
       alert(err.message || "Could not add staff member");
+    } finally {
+      setAddingStaff(false);
     }
   };
 
@@ -248,7 +255,11 @@ export default function UsersView() {
       </div>
 
       {/* Content based on Active Tab */}
-      {activeTab === "staff" ? (
+      {loading ? (
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <LoadingState message="Loading users & staff — please wait a moment…" />
+        </div>
+      ) : activeTab === "staff" ? (
         <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -460,9 +471,11 @@ export default function UsersView() {
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white cursor-pointer"
+                    disabled={addingStaff}
+                    className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
                   >
-                    Create Staff Account
+                    {addingStaff && <Spinner size="xs" className="text-white" />}
+                    <span>{addingStaff ? "Please wait…" : "Create Staff Account"}</span>
                   </button>
                 </div>
               </form>

@@ -223,10 +223,14 @@ _DECLINE_TEXT = {
     "REFUND_WINDOW_EXPIRED": "That payment is more than 30 days old, and refunds are only possible within 30 days.",
     "NO_UNUSED_PORTION": "There is no unused part of that billing period left to refund.",
     "DUPLICATE_WINDOW_EXPIRED": "Duplicate charges have to be reported within 60 days, and this one is older.",
+    "EXCEEDS_CHARGE_AMOUNT": "The requested refund amount is higher than the remaining refundable amount on your payment.",
 }
 
-def declined(rule: str, ticket_id: int) -> str:
-    why = _DECLINE_TEXT.get(rule, "That request doesn't meet our refund policy.")
+def declined(rule: str, ticket_id: int, detail: str | None = None) -> str:
+    why = detail if (rule == "EXCEEDS_CHARGE_AMOUNT" and detail) else _DECLINE_TEXT.get(rule, "That request doesn't meet our refund policy.")
+    if rule == "EXCEEDS_CHARGE_AMOUNT" and detail:
+        return (f"I can't process that full amount because {why}. "
+                f"Your ticket number is #{ticket_id} if you'd like to request a refund within the eligible amount or have our team review it.")
     return (f"I'm sorry, I can't refund this. {why} "
             f"Your ticket number is #{ticket_id} if you'd like a person to take another look.")
 

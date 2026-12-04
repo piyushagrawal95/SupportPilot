@@ -3,10 +3,21 @@ import { supabase } from "./supabase";
 import AuthModal from "./components/AuthModal";
 import ChatWidget from "./components/ChatWidget";
 import MarkdownView from "./components/MarkdownView";
+import { Spinner, LoadingNotice } from "./components/Spinner";
 import { initCloudNotesScrollReveal } from "./utils/scrollReveal";
 import { useIdleLogout } from "./hooks/useIdleLogout";
 
 const API = import.meta.env.VITE_API_URL;
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 60000) {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: options.signal || controller.signal });
+  } finally {
+    clearTimeout(id);
+  }
+}
 
 function readCheckoutNotice() {
   const p = new URLSearchParams(window.location.search);
@@ -19,6 +30,7 @@ function readCheckoutNotice() {
 
 export default function App() {
   const [session, setSession] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
   useIdleLogout(!!session,()=>supabase.auth.signOut())
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,6 +42,7 @@ export default function App() {
 
   // Account modal state
   const [accountOpen, setAccountOpen] = useState(false);
+  const [subLoading, setSubLoading] = useState(false);
   const [subscription, setSubscription] = useState({
     subscribed: false,
     plan: "Free Tier",
@@ -48,6 +61,9 @@ export default function App() {
   const [planInfo, setPlanInfo] = useState({ pro: false, limit: 10, count: 0 });
   const [saveStatus, setSaveStatus] = useState("idle"); // "idle" | "saving" | "saved" | "error"
   const [notesLoading, setNotesLoading] = useState(false);
+  const [creatingNote, setCreatingNote] = useState(false);
+  const [deletingNoteId, setDeletingNoteId] = useState(null);
+  const [exporting, setExporting] = useState(false);
   const [proPrompt, setProPrompt] = useState(null);
 
   // Active note editor fields
@@ -107,6 +123,7 @@ export default function App() {
         markFreshChatOnLogin();
       }
       setSession(data.session);
+      setAuthChecking(false);
     });
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       if (event === "SIGNED_OUT") {
@@ -139,6 +156,7 @@ export default function App() {
   // Fetch real subscription status from backend
   const refreshSubscription = (activeSession = session) => {
     if (!activeSession) {
+      setSubLoading(false);
       setSubscription({
         subscribed: false,
         plan: "Free Tier",
@@ -147,7 +165,8 @@ export default function App() {
       });
       return;
     }
-    fetch(`${API}/status`, {
+    setSubLoading(true);
+    fetchWithTimeout(`${API}/status`, {
       headers: { Authorization: `Bearer ${activeSession.access_token}` },
     })
       .then(async (res) => {
@@ -168,7 +187,8 @@ export default function App() {
                 cancel_at_period_end: false,
               }
         );
-      });
+      })
+      .finally(() => setSubLoading(false));
   };
 
   useEffect(() => {
@@ -202,7 +222,7 @@ export default function App() {
     setNotesLoading(true);
     const qParam = searchQuery.trim() ? `?q=${encodeURIComponent(searchQuery.trim())}` : "";
     const timer = setTimeout(() => {
-      fetch(`${API}/notes${qParam}`, {
+      fetchWithTimeout(`${API}/notes${qParam}`, {
         headers: { Authorization: `Bearer ${session.access_token}` },
       })
         .then((res) => (res.ok ? res.json() : null))
@@ -304,9 +324,11 @@ export default function App() {
       setAuthOpen(true);
       return;
     }
+    if (creatingNote) return;
+    setCreatingNote(true);
     setSaveStatus("saving");
     try {
-      const res = await fetch(`${API}/notes`, {
+      const res = await fetchWithTimeout(`${API}/notes`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -339,16 +361,19 @@ export default function App() {
       }
     } catch {
       setSaveStatus("error");
+    } finally {
+      setCreatingNote(false);
     }
   }
 
   // Delete note (Bug 11)
   async function handleDeleteNote(noteId, e) {
     if (e) e.stopPropagation();
-    if (!session) return;
+    if (!session || deletingNoteId) return;
     if (!window.confirm("Are you sure you want to delete this note?")) return;
+    setDeletingNoteId(noteId);
     try {
-      const res = await fetch(`${API}/notes/${noteId}`, {
+      const res = await fetchWithTimeout(`${API}/notes/${noteId}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
@@ -373,6 +398,8 @@ export default function App() {
       }
     } catch {
       setNotice({ tone: "warn", text: "Something went wrong. Please try again." });
+    } finally {
+      setDeletingNoteId(null);
     }
   }
 
@@ -491,7 +518,7 @@ export default function App() {
 
   // Export Markdown (Bug 15)
   async function handleExport() {
-    if (!session || !selectedNoteId) return;
+    if (!session || !selectedNoteId || exporting) return;
     if (!planInfo.pro) {
       setProPrompt({
         title: "Markdown Export is a Pro Feature",
@@ -499,8 +526,9 @@ export default function App() {
       });
       return;
     }
+    setExporting(true);
     try {
-      const res = await fetch(`${API}/notes/${selectedNoteId}/export`, {
+      const res = await fetchWithTimeout(`${API}/notes/${selectedNoteId}/export`, {
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       if (res.ok) {
@@ -525,6 +553,8 @@ export default function App() {
       }
     } catch {
       setNotice({ tone: "warn", text: "Something went wrong. Please try again." });
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -541,7 +571,7 @@ export default function App() {
     setAiError(null);
 
     try {
-      const res = await fetch(`${API}/notes/ai-generate`, {
+      const res = await fetchWithTimeout(`${API}/notes/ai-generate`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -592,7 +622,7 @@ export default function App() {
     setSaveStatus("saving");
 
     try {
-      const res = await fetch(`${API}/notes/ai-assist`, {
+      const res = await fetchWithTimeout(`${API}/notes/ai-assist`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -656,7 +686,7 @@ export default function App() {
     setBusy(true);
     setNotice(null);
     try {
-      const res = await fetch(`${API}/checkout`, {
+      const res = await fetchWithTimeout(`${API}/checkout`, {
         method: "POST",
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
@@ -854,7 +884,12 @@ export default function App() {
 
           {/* Right Action: Auth Modal Trigger (Navbar Buttons) */}
           <div className="flex items-center gap-3">
-            {session ? (
+            {authChecking ? (
+              <div className="flex items-center gap-2 rounded-xl border border-line bg-white px-3.5 py-1.5 text-xs font-medium text-muted">
+                <Spinner size="xs" className="text-accent" />
+                <span>Please wait…</span>
+              </div>
+            ) : session ? (
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setAccountOpen(true)}
@@ -862,8 +897,15 @@ export default function App() {
                 >
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
                   <span className="max-w-[120px] truncate">{session.user.email}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent font-bold">
-                    {planBadgeText}
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent font-bold inline-flex items-center gap-1">
+                    {subLoading ? (
+                      <>
+                        <Spinner size="xs" className="text-accent" />
+                        <span>Syncing…</span>
+                      </>
+                    ) : (
+                      planBadgeText
+                    )}
                   </span>
                 </button>
                 <button
@@ -922,9 +964,16 @@ export default function App() {
               <button
                 onClick={subscribe}
                 disabled={busy}
-                className="rounded-xl bg-accent px-6 py-3.5 font-bold text-white text-sm hover:bg-accent-dark transition shadow-lg shadow-accent/25 hover:scale-[1.02] active:scale-[0.98]"
+                className="rounded-xl bg-accent px-6 py-3.5 font-bold text-white text-sm hover:bg-accent-dark transition shadow-lg shadow-accent/25 hover:scale-[1.02] active:scale-[0.98] inline-flex items-center gap-2 disabled:opacity-70"
               >
-                {subscription.subscribed ? "Manage Pro Plan" : busy ? "Opening Checkout…" : "Subscribe for $20 / month"}
+                {busy && <Spinner size="sm" className="text-white" />}
+                <span>
+                  {subscription.subscribed
+                    ? "Manage Pro Plan"
+                    : busy
+                    ? "Please wait a moment…"
+                    : "Subscribe for $20 / month"}
+                </span>
               </button>
               <a
                 href="#demo"
@@ -970,29 +1019,57 @@ export default function App() {
                 <div className="p-4 rounded-2xl bg-paper border border-line space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-ink">Signed in as</span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-accent/10 text-accent font-bold">
-                      {planBadgeText}
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-accent/10 text-accent font-bold inline-flex items-center gap-1">
+                      {subLoading ? (
+                        <>
+                          <Spinner size="xs" className="text-accent" />
+                          <span>Checking plan…</span>
+                        </>
+                      ) : (
+                        planBadgeText
+                      )}
                     </span>
                   </div>
                   <p className="font-mono text-xs text-muted truncate">{session.user.email}</p>
                   <div className="pt-2 flex items-center justify-between text-xs text-ink/80 border-t border-line/60">
                     <span>Stored Notes</span>
-                    <span className="font-bold font-mono">
-                      {planInfo.count} {planInfo.limit ? `/ ${planInfo.limit} max` : "unlimited"}
+                    <span className="font-bold font-mono inline-flex items-center gap-1.5">
+                      {notesLoading ? (
+                        <>
+                          <Spinner size="xs" className="text-accent" />
+                          <span className="font-sans font-medium text-muted">Syncing…</span>
+                        </>
+                      ) : (
+                        <>
+                          {planInfo.count} {planInfo.limit ? `/ ${planInfo.limit} max` : "unlimited"}
+                        </>
+                      )}
                     </span>
                   </div>
                 </div>
 
+                {(subLoading || notesLoading) && (
+                  <LoadingNotice inline message="Syncing your workspace — please wait a moment…" />
+                )}
+
                 <div className="grid grid-cols-2 gap-3">
                   <button
+                    disabled={creatingNote}
                     onClick={() => {
                       handleCreateNote();
                       const el = document.getElementById("demo");
                       if (el) el.scrollIntoView({ behavior: "smooth" });
                     }}
-                    className="py-3 px-4 rounded-xl bg-accent text-white font-bold text-xs hover:bg-accent-dark transition flex items-center justify-center gap-1.5 shadow-md shadow-accent/20"
+                    className="py-3 px-4 rounded-xl bg-accent text-white font-bold text-xs hover:bg-accent-dark transition flex items-center justify-center gap-1.5 shadow-md shadow-accent/20 disabled:opacity-70"
                   >
-                    <span>+ New Note</span>
+                    {creatingNote ? (
+                      <>
+                        <Spinner size="xs" className="text-white" />
+                        <span>Please wait…</span>
+                      </>
+                    ) : (
+                      <span>+ New Note</span>
+                    )}
                   </button>
                   <a
                     href="#demo"
@@ -1208,12 +1285,22 @@ export default function App() {
                 </div>
                 <button
                   type="button"
+                  disabled={creatingNote}
                   onClick={handleCreateNote}
-                  className="px-3 py-2 rounded-xl bg-[#635BFF] text-white text-xs font-semibold hover:bg-[#5248F5] transition flex items-center gap-1 shadow-xs shrink-0 cursor-pointer"
+                  className="px-3 py-2 rounded-xl bg-[#635BFF] text-white text-xs font-semibold hover:bg-[#5248F5] transition flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer disabled:opacity-70"
                   title="Create new blank note"
                 >
-                  <span>+</span>
-                  <span className="hidden sm:inline">New</span>
+                  {creatingNote ? (
+                    <>
+                      <Spinner size="xs" className="text-white" />
+                      <span className="hidden sm:inline">Wait…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>+</span>
+                      <span className="hidden sm:inline">New</span>
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -1238,7 +1325,7 @@ export default function App() {
               {/* Notes List */}
               <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
                 {notesLoading ? (
-                  <div className="py-8 text-center text-xs text-[#64748B]">Loading notes…</div>
+                  <LoadingNotice message="Loading your notes — please wait a moment…" />
                 ) : !session ? (
                   <div className="p-5 rounded-xl border border-dashed border-[#E2E8F0] bg-white text-center space-y-3">
                     <p className="text-xs text-[#64748B] leading-relaxed">
@@ -1290,13 +1377,20 @@ export default function App() {
                           </div>
                           <button
                             type="button"
+                            disabled={deletingNoteId === n.id}
                             onClick={(e) => handleDeleteNote(n.id, e)}
-                            className="opacity-0 group-hover:opacity-100 text-[#64748B] hover:text-rose-600 transition p-1 text-xs shrink-0 cursor-pointer"
+                            className={`text-[#64748B] hover:text-rose-600 transition p-1 text-xs shrink-0 cursor-pointer ${
+                              deletingNoteId === n.id ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                            }`}
                             title="Delete note"
                           >
-                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                            </svg>
+                            {deletingNoteId === n.id ? (
+                              <Spinner size="xs" className="text-rose-500" />
+                            ) : (
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                              </svg>
+                            )}
                           </button>
                         </div>
 
@@ -1433,13 +1527,17 @@ export default function App() {
                           type="button"
                           onClick={() => setAiAssistOpen(!aiAssistOpen)}
                           disabled={aiAssisting}
-                          className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 text-[#635BFF] hover:bg-indigo-100 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 text-[#635BFF] hover:bg-indigo-100 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
                           title="CloudNotes AI Copilot"
                         >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z" />
-                          </svg>
-                          <span>{aiAssisting ? "Thinking…" : "AI Copilot"}</span>
+                          {aiAssisting ? (
+                            <Spinner size="xs" className="text-[#635BFF]" />
+                          ) : (
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z" />
+                            </svg>
+                          )}
+                          <span>{aiAssisting ? "Please wait…" : "AI Copilot"}</span>
                         </button>
 
                         {aiAssistOpen && (
@@ -1482,23 +1580,30 @@ export default function App() {
                       {/* Export Markdown Button */}
                       <button
                         type="button"
+                        disabled={exporting}
                         onClick={handleExport}
-                        className="px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] transition flex items-center gap-1 cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] transition flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
                         title={planInfo.pro ? "Export Markdown file" : "Export requires Pro"}
                       >
-                        <span>Export</span>
+                        {exporting && <Spinner size="xs" className="text-[#635BFF]" />}
+                        <span>{exporting ? "Exporting…" : "Export"}</span>
                       </button>
 
                       {/* Delete Note Button */}
                       <button
                         type="button"
+                        disabled={deletingNoteId === selectedNoteId}
                         onClick={(e) => handleDeleteNote(selectedNoteId, e)}
-                        className="p-1.5 rounded-xl border border-[#E2E8F0] bg-white hover:border-rose-300 hover:text-rose-600 text-[#64748B] transition text-xs cursor-pointer"
+                        className="p-1.5 rounded-xl border border-[#E2E8F0] bg-white hover:border-rose-300 hover:text-rose-600 text-[#64748B] transition text-xs cursor-pointer disabled:opacity-60"
                         title="Delete note"
                       >
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                        </svg>
+                        {deletingNoteId === selectedNoteId ? (
+                          <Spinner size="xs" className="text-rose-500" />
+                        ) : (
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                          </svg>
+                        )}
                       </button>
                     </div>
                   </div>
@@ -1561,6 +1666,10 @@ export default function App() {
                     </button>
                   </div>
 
+                  {aiAssisting && (
+                    <LoadingNotice inline message="AI Copilot is writing — please wait a moment…" />
+                  )}
+
                   {/* Editor Body (Bug 9, 12) */}
                   {previewMode ? (
                     <MarkdownView>{editBody}</MarkdownView>
@@ -1580,15 +1689,21 @@ export default function App() {
                     <span className="text-emerald-700 font-semibold">● Cloud Database Synced</span>
                   </div>
                 </div>
+              ) : notesLoading ? (
+                <div className="py-16">
+                  <LoadingNotice message="Loading your workspace — please wait a moment…" />
+                </div>
               ) : (
                 // No Note Selected
                 <div className="py-20 text-center space-y-3">
                   <p className="text-muted text-xs">No note selected.</p>
                   <button
+                    disabled={creatingNote}
                     onClick={handleCreateNote}
-                    className="px-4 py-2 rounded-xl bg-accent text-white text-xs font-bold hover:bg-accent-dark transition shadow-md shadow-accent/20"
+                    className="px-4 py-2 rounded-xl bg-accent text-white text-xs font-bold hover:bg-accent-dark transition shadow-md shadow-accent/20 inline-flex items-center gap-1.5 disabled:opacity-70"
                   >
-                    + Create New Note
+                    {creatingNote && <Spinner size="xs" className="text-white" />}
+                    <span>{creatingNote ? "Please wait…" : "+ Create New Note"}</span>
                   </button>
                 </div>
               )}
@@ -1649,13 +1764,14 @@ export default function App() {
                   <button
                     onClick={p.action}
                     disabled={p.featured && busy}
-                    className={`w-full py-3 rounded-xl text-xs font-bold transition shadow-sm ${
+                    className={`w-full py-3 rounded-xl text-xs font-bold transition shadow-sm inline-flex items-center justify-center gap-2 disabled:opacity-70 ${
                       p.featured
                         ? "bg-accent text-white hover:bg-accent-dark shadow-accent/25"
                         : "bg-paper border border-line text-ink hover:bg-white"
                     }`}
                   >
-                    {p.cta}
+                    {p.featured && busy && <Spinner size="xs" className="text-white" />}
+                    <span>{p.featured && busy ? "Please wait a moment…" : p.cta}</span>
                   </button>
                 </div>
               </div>
@@ -1764,9 +1880,10 @@ export default function App() {
                     subscribe();
                   }}
                   disabled={busy}
-                  className="w-full py-3 rounded-xl bg-accent text-white font-bold text-xs hover:bg-accent-dark transition shadow-md shadow-accent/25"
+                  className="w-full py-3 rounded-xl bg-accent text-white font-bold text-xs hover:bg-accent-dark transition shadow-md shadow-accent/25 inline-flex items-center justify-center gap-2 disabled:opacity-70"
                 >
-                  {busy ? "Opening Checkout…" : "Upgrade to Pro ($20 / month)"}
+                  {busy && <Spinner size="xs" className="text-white" />}
+                  <span>{busy ? "Please wait a moment…" : "Upgrade to Pro ($20 / month)"}</span>
                 </button>
               ) : subscription.cancel_at_period_end ? (
                 <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 text-center">
@@ -1845,9 +1962,10 @@ export default function App() {
                   subscribe();
                 }}
                 disabled={busy}
-                className="w-full py-3 rounded-xl bg-accent text-white font-bold text-xs hover:bg-accent-dark transition shadow-md shadow-accent/25"
+                className="w-full py-3 rounded-xl bg-accent text-white font-bold text-xs hover:bg-accent-dark transition shadow-md shadow-accent/25 inline-flex items-center justify-center gap-2 disabled:opacity-70"
               >
-                {busy ? "Opening Checkout…" : "Upgrade to Pro ($20 / month)"}
+                {busy && <Spinner size="xs" className="text-white" />}
+                <span>{busy ? "Please wait a moment…" : "Upgrade to Pro ($20 / month)"}</span>
               </button>
               <button
                 onClick={() => setProPrompt(null)}
@@ -1922,6 +2040,10 @@ export default function App() {
                 </div>
               </div>
 
+              {aiGenerating && (
+                <LoadingNotice inline message="Generating your note with AI — please wait a moment…" />
+              )}
+
               {aiError && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
                   {aiError}
@@ -1945,8 +2067,8 @@ export default function App() {
               >
                 {aiGenerating ? (
                   <>
-                    <span className="h-3 w-3 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                    <span>Drafting Note with AI…</span>
+                    <Spinner size="xs" className="text-white" />
+                    <span>Please wait a moment…</span>
                   </>
                 ) : (
                   <>

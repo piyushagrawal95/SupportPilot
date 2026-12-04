@@ -11,6 +11,7 @@ import {
   Flag,
 } from "lucide-react";
 import { api } from "../api";
+import { LoadingState } from "../components/ui";
 
 export default function AIPerformanceView({ onSelectTicket }) {
   const [data, setData] = useState(null);
@@ -35,10 +36,7 @@ export default function AIPerformanceView({ onSelectTicket }) {
   if (loading || !data) {
     return (
       <div className="p-8 flex items-center justify-center min-h-[50vh]">
-        <div className="flex items-center gap-3 text-slate-400">
-          <div className="h-5 w-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-          <span>Analyzing AI accuracy and telemetry…</span>
-        </div>
+        <LoadingState message="Analyzing AI performance — please wait a moment…" />
       </div>
     );
   }

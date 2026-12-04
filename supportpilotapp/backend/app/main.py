@@ -74,9 +74,6 @@ async def lifespan(app: FastAPI):
         conn.execute("alter table stripe_events add column if not exists status text not null default 'pending';")
         conn.execute("alter table stripe_events add column if not exists last_error text;")
         conn.execute("alter table staff_users add column if not exists session_version int not null default 1;")
-        conn.execute("alter table staff_users add column if not exists mfa_enabled boolean not null default false;")
-        conn.execute("alter table staff_users add column if not exists mfa_secret text;")
-        conn.execute("alter table staff_users add column if not exists mfa_recovery_hashes jsonb not null default '[]'::jsonb;")
         conn.execute("""
             create table if not exists staff_sessions (
                 id bigserial primary key,

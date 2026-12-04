@@ -29,12 +29,20 @@ def _find_or_create_ticket(conn, user_id: str, ticket_id: int | None):
     if ticket_id is not None:
         # Ticket isi customer ki honi chahiye, warna "nahi mila" (dusre ka ticket kabhi nahi dikhta)
         t = conn.execute(
-            "select id, status, (updated_at > now() - interval '10 minutes') as recent "
+            "select id, status, customer_id, stripe_customer_id, (updated_at > now() - interval '10 minutes') as recent "
             "from tickets where id=%s and customer_ref=%s",
             (ticket_id, user_id)).fetchone()
         if not t:
             raise HTTPException(status_code=404, detail="Ticket not found")
         if t["status"] not in TERMINAL:
+            if "customer_id" in t and (t.get("customer_id") is None or t.get("stripe_customer_id") is None):
+                conn.execute(
+                    "update tickets "
+                    "set customer_id = coalesce(customer_id, (select id from customers where cloudnotes_user_id=%s::uuid limit 1)), "
+                    "    stripe_customer_id = coalesce(stripe_customer_id, (select stripe_customer_id from customers where cloudnotes_user_id=%s::uuid limit 1)) "
+                    "where id=%s",
+                    (user_id, user_id, t["id"]),
+                )
             return t
         # Abhi-abhi AI ne resolve kiya tha (10 min ke andar): wahi conversation, wahi ticket
         if t["status"] == "resolved_by_ai" and t["recent"]:

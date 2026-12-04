@@ -1,13 +1,20 @@
 import React, { useState, useEffect } from "react";
 import { FileCheck2, ChevronDown, ChevronUp, CheckCircle, ShieldCheck } from "lucide-react";
 import { api } from "../api";
+import { LoadingState } from "../components/ui";
 
 export default function DecisionLogView() {
   const [logs, setLogs] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [openIds, setOpenIds] = useState(new Set([1, 2, 3])); // Open first 3 by default
 
   useEffect(() => {
-    api.getDecisionLog().then(setLogs).catch(console.error);
+    setLoading(true);
+    api
+      .getDecisionLog()
+      .then(setLogs)
+      .catch(console.error)
+      .finally(() => setLoading(false));
   }, []);
 
   const toggle = (id) => {
@@ -58,7 +65,10 @@ export default function DecisionLogView() {
 
       {/* Accordions */}
       <div className="space-y-3.5">
-        {logs.map((log) => {
+        {loading ? (
+          <LoadingState message="Loading architecture decision log — please wait a moment…" />
+        ) : (
+          logs.map((log) => {
           const isOpen = openIds.has(log.problem_id);
 
           return (
@@ -142,7 +152,8 @@ export default function DecisionLogView() {
               )}
             </div>
           );
-        })}
+          })
+        )}
       </div>
     </div>
   );

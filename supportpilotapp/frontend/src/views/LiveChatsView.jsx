@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
+import { Spinner, LoadingState } from "../components/ui";
 
 export default function LiveChatsView({
   liveQueue = [],
@@ -32,9 +33,12 @@ export default function LiveChatsView({
   const [localMyChats, setLocalMyChats] = useState([]);
   const myChats = parentMyChats !== undefined ? parentMyChats : localMyChats;
   const [messages, setMessages] = useState([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
   const [acceptingId, setAcceptingId] = useState(null);
+  const [closingBusy, setClosingBusy] = useState(false);
+  const [releasingBusy, setReleasingBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
   const messagesEndRef = useRef(null);
 
@@ -107,6 +111,7 @@ export default function LiveChatsView({
     if (!activeChatTicket) return;
 
     let isMounted = true;
+    setMessagesLoading(true);
     const fetchMessages = async () => {
       try {
         const res = await api.getLiveMessages(activeChatTicket.id);
@@ -115,6 +120,8 @@ export default function LiveChatsView({
         }
       } catch (err) {
         console.error(err);
+      } finally {
+        if (isMounted) setMessagesLoading(false);
       }
     };
 
@@ -161,7 +168,8 @@ export default function LiveChatsView({
   };
 
   const handleCloseChat = async () => {
-    if (!activeChatTicket) return;
+    if (!activeChatTicket || closingBusy) return;
+    setClosingBusy(true);
     try {
       await api.updateTicketStatus(activeChatTicket.id, "closed");
       setActiveChatTicket(null);
@@ -172,11 +180,14 @@ export default function LiveChatsView({
       }
     } catch (err) {
       alert(err.message);
+    } finally {
+      setClosingBusy(false);
     }
   };
 
   const handleReleaseChat = async () => {
-    if (!activeChatTicket) return;
+    if (!activeChatTicket || releasingBusy) return;
+    setReleasingBusy(true);
     try {
       await api.releaseLiveChat(activeChatTicket.id);
       setActiveChatTicket(null);
@@ -187,6 +198,8 @@ export default function LiveChatsView({
       }
     } catch (err) {
       alert(err.message);
+    } finally {
+      setReleasingBusy(false);
     }
   };
 
@@ -291,9 +304,10 @@ export default function LiveChatsView({
                       type="button"
                       onClick={() => handleAccept(ticket)}
                       disabled={acceptingId === ticket.id}
-                      className="flex-1 py-1.5 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                      className="flex-1 py-1.5 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
                     >
-                      {acceptingId === ticket.id ? "Connecting…" : "Accept Live Chat"}
+                      {acceptingId === ticket.id && <Spinner size="xs" className="text-white" />}
+                      <span>{acceptingId === ticket.id ? "Please wait…" : "Accept Live Chat"}</span>
                     </button>
                     <button
                       type="button"
@@ -364,24 +378,31 @@ export default function LiveChatsView({
                   </button>
                   <button
                     type="button"
+                    disabled={releasingBusy || closingBusy}
                     onClick={handleReleaseChat}
-                    className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 text-xs font-semibold cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 text-xs font-semibold cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
                   >
-                    Release
+                    {releasingBusy && <Spinner size="xs" className="text-amber-700" />}
+                    <span>{releasingBusy ? "Releasing…" : "Release"}</span>
                   </button>
                   <button
                     type="button"
+                    disabled={closingBusy || releasingBusy}
                     onClick={handleCloseChat}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
                   >
-                    Resolve & Close
+                    {closingBusy && <Spinner size="xs" className="text-white" />}
+                    <span>{closingBusy ? "Closing…" : "Resolve & Close"}</span>
                   </button>
                 </div>
               </div>
 
               {/* Messages Body */}
               <div className="flex-1 p-5 overflow-y-auto space-y-3.5 bg-white">
-                {messages.map((m) => {
+                {messagesLoading && messages.length === 0 ? (
+                  <LoadingState message="Loading conversation — please wait a moment…" />
+                ) : (
+                  messages.map((m) => {
                   const isCustomer = m.sender === "customer";
                   const isSystem = m.sender === "system";
 
@@ -420,8 +441,9 @@ export default function LiveChatsView({
                         {m.content}
                       </div>
                     </div>
-                  );
-                })}
+                    );
+                  })
+                )}
                 <div ref={messagesEndRef} />
               </div>
 
@@ -464,8 +486,8 @@ export default function LiveChatsView({
                     disabled={!replyText.trim() || sending}
                     className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] text-white rounded-xl text-xs font-semibold transition disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>{sending ? "Sending…" : "Send"}</span>
+                    {sending ? <Spinner size="xs" className="text-white" /> : <Send className="h-3.5 w-3.5" />}
+                    <span>{sending ? "Please wait…" : "Send"}</span>
                   </button>
                 </form>
               </div>

@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
-import { Card, StatusBadge, Skeleton } from "../components/ui";
+import { Card, StatusBadge, Skeleton, LoadingState } from "../components/ui";
 
 function DonutChart({ segments, centerLabel, centerValue }) {
   const total = segments.reduce((sum, s) => sum + (s.value || 0), 0);
@@ -77,6 +77,10 @@ export default function OverviewView({
   if (!overview) {
     return (
       <div className="p-6 max-w-7xl mx-auto space-y-6">
+        <LoadingState
+          inline
+          message="Loading operations dashboard — please wait a moment…"
+        />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <Card key={i} className="p-5 space-y-3">

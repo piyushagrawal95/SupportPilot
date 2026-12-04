@@ -21,7 +21,7 @@ export async function apiRequest(endpoint, options = {}) {
   };
 
   const controller = new AbortController();
-  const timeoutMs = options.timeoutMs ?? 25000;
+  const timeoutMs = options.timeoutMs ?? 60000;
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   let res;
@@ -34,7 +34,7 @@ export async function apiRequest(endpoint, options = {}) {
     });
   } catch (err) {
     if (err.name === "AbortError") {
-      throw new Error("Server timed out while responding. Please check that the SupportPilot backend is running (or wait a few seconds if hosted on free tier).");
+      throw new Error("Server timed out while responding. It may still be waking up — please wait a moment and try again.");
     }
     throw new Error("Could not reach SupportPilot backend. Make sure the backend server is running.");
   } finally {
@@ -59,15 +59,8 @@ export async function apiRequest(endpoint, options = {}) {
 }
 
 export const api = {
-  // Auth & MFA
+  // Auth
   login: (email, password) => apiRequest("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
-  verifyMfaLogin: (mfa_token, code) =>
-    apiRequest("/api/auth/login/mfa", { method: "POST", body: JSON.stringify({ mfa_token, code }) }),
-  setupMfa: () => apiRequest("/api/auth/mfa/setup", { method: "POST" }),
-  enableMfa: (setup_token, code) =>
-    apiRequest("/api/auth/mfa/enable", { method: "POST", body: JSON.stringify({ setup_token, code }) }),
-  disableMfa: (password, code) =>
-    apiRequest("/api/auth/mfa/disable", { method: "POST", body: JSON.stringify({ password, code }) }),
   logout: () => apiRequest("/api/auth/logout", { method: "POST" }),
   logoutAll: () => apiRequest("/api/auth/logout-all", { method: "POST" }),
   changePassword: (current_password, new_password) =>

@@ -25,7 +25,7 @@ from app.services.actions import _log
 from app.services.limits import load_history, load_limits
 from app.services.planner import PRIORITY, plan_refund, route
 from app.services.stripe_facts import CustomerNotLinked, fetch_account_summary, fetch_charge_facts, get_stripe_customer_id
-from app.services.understand import forced_handoff_reason, understand
+from app.services.understand import extract_requested_amount_cents, forced_handoff_reason, understand
 from app.services.general import general_answer
 
 log = logging.getLogger(__name__)
@@ -165,11 +165,63 @@ def _save_understanding(ticket_id: int, data: dict) -> None:
         _log(conn, ticket_id, "understanding", "ai", data)
 
 
-def _request_approval(ticket_id, charge, amount_cents, use_case, rule, reason, is_dup, also, action_type="refund", mode=None) -> dict:
+def _request_approval(
+    ticket_id,
+    charge,
+    amount_cents,
+    use_case,
+    rule,
+    reason,
+    is_dup,
+    also,
+    action_type="refund",
+    mode=None,
+    *,
+    customer_id: int | None = None,
+    customer_ref: str | None = None,
+    requested_amount_cents: int | None = None,
+    customer_reason: str | None = None,
+) -> dict:
     """Generates approval with per-approver unique tokens, links duplicate-ticket requests to the existing
     pending approval, resolves approvers dynamically, and sends emails outside the DB connection."""
     charge_id = charge.charge_id if charge else None
-    evidence = {"charge_id": charge_id, "amount_cents": amount_cents, "rule": rule, "reason": reason}
+    if action_type == "refund" and (not charge_id or not isinstance(amount_cents, int) or amount_cents <= 0):
+        with pool.connection() as conn:
+            _log(
+                conn,
+                ticket_id,
+                "approval_error",
+                "system",
+                {
+                    "error": "Cannot create refund approval without a valid verified Stripe charge and positive amount",
+                    "charge_id": charge_id,
+                    "amount_cents": amount_cents,
+                },
+            )
+        return _end(
+            ticket_id,
+            f"I couldn't verify an eligible Stripe payment for this refund request, so I've handed ticket #{ticket_id} over to our support team to check directly.",
+            "needs_human",
+            use_case=use_case,
+            handoff_reason="Missing verified Stripe charge or positive refund amount for approval",
+        )
+
+    evidence = {"charge_id": charge_id, "amount_cents": amount_cents, "rule": rule, "reason": reason, "conversation_id": ticket_id}
+    if customer_id is not None:
+        evidence["customer_id"] = customer_id
+    if customer_ref is not None:
+        evidence["customer_ref"] = customer_ref
+    if isinstance(requested_amount_cents, int) and requested_amount_cents > 0:
+        evidence["requested_amount_cents"] = requested_amount_cents
+    if customer_reason:
+        evidence["customer_reason"] = str(customer_reason)[:300]
+    if charge is not None:
+        orig_amt = getattr(charge, "amount_cents", None)
+        prev_ref = getattr(charge, "refunded_cents", None)
+        if isinstance(orig_amt, int) and not isinstance(orig_amt, bool):
+            evidence["original_charge_amount_cents"] = orig_amt
+        if isinstance(prev_ref, int) and not isinstance(prev_ref, bool):
+            evidence["previously_refunded_cents"] = prev_ref
     if mode:
         evidence["mode"] = mode
 
@@ -384,9 +436,37 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
     history = prior_history + current_history
 
     # Ticket pehle se insaan ke paas hai: dobara process nahi, bas sach status
+    precomputed_u = None
     if t["status"] in HELD:
+        if t["status"] == "waiting_for_approval":
+            yield _end(ticket_id, replies.held(t["status"], ticket_id), t["status"])
+            return
         held_text = msgs[-1]["content"]
-        if forced_handoff_reason(held_text) is None:
+        if t["status"] == "needs_human" and t.get("assigned_agent_id") is None:
+            if forced_handoff_reason(held_text) is None and always_human_kind(held_text) is None:
+                hu = understand(history, held_text)
+                if not getattr(hu, "llm_unavailable", False):
+                    hroute = route(hu, 0)
+                    if hroute.kind == "answer":
+                        yield from _answer_general(
+                            ticket_id, held_text, t["status"], history, t.get("customer_ref"),
+                            include_account=("general_question" in hu.intents),
+                        )
+                        return
+                    if hroute.kind == "handle":
+                        # Unassigned needs_human ticket (e.g. previous agent timeout) receiving a new
+                        # self-service/approval-eligible billing request should be evaluated normally.
+                        precomputed_u = hu
+                    else:
+                        yield _end(ticket_id, replies.held(t["status"], ticket_id), t["status"])
+                        return
+                else:
+                    yield _end(ticket_id, replies.held(t["status"], ticket_id), t["status"])
+                    return
+            else:
+                yield _end(ticket_id, replies.held(t["status"], ticket_id), t["status"])
+                return
+        elif forced_handoff_reason(held_text) is None:
             hu = understand(history, held_text)
             if not getattr(hu, "llm_unavailable", False) and route(hu, 0).kind == "answer":
                 yield from _answer_general(
@@ -444,8 +524,11 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
         yield _handoff(ticket_id, f"{human_kind.replace('_', ' ')}: always handled by a human", always_human=human_kind)
         return
 
-    yield _status("Reading your message…")
-    u = understand(history, text)
+    if precomputed_u is not None:
+        u = precomputed_u
+    else:
+        yield _status("Reading your message…")
+        u = understand(history, text)
     claimed_emails = _extract_emails(text)
     if claimed_emails or getattr(u, "asks_about_other_account", False):
         verified_email = _resolve_verified_email(t.get("customer_ref"), session_email)
@@ -560,7 +643,7 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
     elif r.intent == "reactivate_subscription":
         yield from _handle_reactivation(ticket_id, t["customer_ref"], r, u)
     else:
-        yield from _handle_refund(ticket_id, t["customer_ref"], r, u)
+        yield from _handle_refund(ticket_id, t["customer_ref"], r, u, customer_reason=text)
 
 
 def _handle_reactivation(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
@@ -743,7 +826,7 @@ def _handle_reactivation(ticket_id: int, user_id: str, r, u=None) -> Iterator[di
     )
 
 
-def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
+def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: str | None = None) -> Iterator[dict]:
     with pool.connection() as conn:
         try:
             scid = get_stripe_customer_id(conn, user_id)
@@ -759,8 +842,12 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
     with pool.connection() as conn:
         limits_data = load_limits(conn, r.use_case)
         history = load_history(conn, scid)
-        conn.execute("update tickets set stripe_customer_id=%s where id=%s and stripe_customer_id is null",
-                     (scid, ticket_id))
+        conn.execute(
+            "update tickets set stripe_customer_id=coalesce(stripe_customer_id, %s), "
+            "customer_id=coalesce(customer_id, (select id from customers where cloudnotes_user_id=%s::uuid limit 1)) "
+            "where id=%s",
+            (scid, user_id, ticket_id),
+        )
         _log(conn, ticket_id, "facts_checked", "system", {
             "customer_exists": True,
             "stripe_customer_id": scid,
@@ -774,7 +861,19 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
 
     wants_imm = getattr(u, "wants_immediate_cancel", False) if u else False
     target_period = getattr(u, "target_period", "latest") if u else "latest"
-    plan = plan_refund(r.intent, charges, history, limits_data, now, wants_immediate=wants_imm, target_period=target_period)
+    requested_amount_cents = (
+        getattr(u, "requested_amount_cents", None) if u else None
+    ) or extract_requested_amount_cents(customer_reason)
+    plan = plan_refund(
+        r.intent,
+        charges,
+        history,
+        limits_data,
+        now,
+        wants_immediate=wants_imm,
+        target_period=target_period,
+        requested_amount_cents=requested_amount_cents,
+    )
     d = plan.decision
     with pool.connection() as conn:
         _log(conn, ticket_id, "rule_decision", "system", {
@@ -947,12 +1046,29 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
         return
 
     if d.outcome == Outcome.BLOCK:
-        yield _end(ticket_id, replies.declined(d.rule, ticket_id) + also, "resolved_by_ai",
-                   use_case=r.use_case, resolved_by="ai")
+        yield _end(
+            ticket_id,
+            replies.declined(d.rule, ticket_id, detail=d.reason if d.rule == "EXCEEDS_CHARGE_AMOUNT" else None) + also,
+            "resolved_by_ai",
+            use_case=r.use_case,
+            resolved_by="ai",
+        )
         return
 
     if d.outcome == Outcome.NEEDS_APPROVAL:
-        yield _request_approval(ticket_id, plan.charge, d.amount_cents, r.use_case, d.rule, d.reason, is_dup, also)
+        yield _request_approval(
+            ticket_id,
+            plan.charge,
+            d.amount_cents,
+            r.use_case,
+            d.rule,
+            d.reason,
+            is_dup,
+            also,
+            customer_ref=user_id,
+            requested_amount_cents=requested_amount_cents,
+            customer_reason=customer_reason,
+        )
         return
 
     # ALLOW: AI khud karega. execute_refund Stripe se dobara check karke hi paisa hilata hai.
@@ -982,7 +1098,19 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None) -> Iterator[dict]:
         yield _end(ticket_id, replies.refund_already_done(res.amount_cents) + also, "resolved_by_ai",
                    card=refund_card, use_case=r.use_case, resolved_by="ai")
     elif res.status == "blocked":      # lock ke andar limit/cap lag gaya: insaan decide karega
-        yield _request_approval(ticket_id, plan.charge, d.amount_cents, r.use_case, res.code, res.reason, is_dup, also)
+        yield _request_approval(
+            ticket_id,
+            plan.charge,
+            d.amount_cents,
+            r.use_case,
+            res.code,
+            res.reason,
+            is_dup,
+            also,
+            customer_ref=user_id,
+            requested_amount_cents=requested_amount_cents,
+            customer_reason=customer_reason,
+        )
     else:                              # rejected / failed: "ho gaya" kabhi nahi bolte
         yield _end(ticket_id, replies.action_failed(ticket_id), "needs_human", use_case=r.use_case,
                    handoff_reason=f"refund {res.status}: {res.reason}")

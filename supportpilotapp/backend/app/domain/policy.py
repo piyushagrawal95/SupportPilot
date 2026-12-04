@@ -72,9 +72,16 @@ def _gate_no_money(rule, reason, limits: Limits) -> Decision:
     return _switch_check(0, rule, limits) or Decision(Outcome.ALLOW, rule, reason, 0)
 
 
-def decide_refund_request(charge, history, limits, now) -> Decision:
+def decide_refund_request(
+    charge,
+    history,
+    limits,
+    now,
+    requested_amount_cents: int | None = None,
+) -> Decision:
     """Customer ne refund maanga (use case 4). Charge kitna purana hai us hisaab se amount nikalta hai:
-    7 din tak full, 8 se 30 din tak unused hissa, uske baad BLOCK."""
+    7 din tak full, 8 se 30 din tak unused hissa, uske baad BLOCK.
+    Explicit requested_amount_cents is always validated against original charge and remaining refundable balance."""
     _check_aware(now, charge)
     refundable = refundable_cents(charge)
     if refundable == 0:
@@ -82,13 +89,32 @@ def decide_refund_request(charge, history, limits, now) -> Decision:
 
     age = max(now - charge.created_at, timedelta(0))
     if age <= FULL_REFUND_WINDOW:
-        return _gate(refundable, "REFUND_FULL_7_DAYS", "Payment is within 7 days: full refund", history, limits)
-    if age <= PARTIAL_REFUND_WINDOW:
-        amount = unused_cents(charge, now)
-        if amount == 0:
+        eligible = refundable
+        rule = "REFUND_FULL_7_DAYS"
+        reason = "Payment is within 7 days: full refund"
+    elif age <= PARTIAL_REFUND_WINDOW:
+        eligible = unused_cents(charge, now)
+        if eligible == 0:
             return Decision(Outcome.BLOCK, "NO_UNUSED_PORTION", "No unused part of the period is left to refund")
-        return _gate(amount, "REFUND_PARTIAL_30_DAYS", "Payment is 8 to 30 days old: refund for the unused part", history, limits)
-    return Decision(Outcome.BLOCK, "REFUND_WINDOW_EXPIRED", "Payment is older than 30 days")
+        rule = "REFUND_PARTIAL_30_DAYS"
+        reason = "Payment is 8 to 30 days old: refund for the unused part"
+    else:
+        return Decision(Outcome.BLOCK, "REFUND_WINDOW_EXPIRED", "Payment is older than 30 days")
+
+    target_amount = eligible
+    if requested_amount_cents is not None and requested_amount_cents > 0:
+        if requested_amount_cents > refundable:
+            return Decision(
+                Outcome.BLOCK,
+                "EXCEEDS_CHARGE_AMOUNT",
+                (
+                    f"Requested refund of ${requested_amount_cents / 100:.2f} exceeds the remaining "
+                    f"refundable balance (${refundable / 100:.2f}) on your payment of ${charge.amount_cents / 100:.2f}"
+                ),
+            )
+        target_amount = min(requested_amount_cents, eligible)
+
+    return _gate(target_amount, rule, reason, history, limits)
 
 
 def decide_duplicate_refund(charge, history, limits, now) -> Decision:

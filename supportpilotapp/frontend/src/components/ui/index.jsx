@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
@@ -144,6 +144,81 @@ export function Button({
 /** Loading shimmer placeholder. */
 export function Skeleton({ className = "h-4 w-full" }) {
   return <div className={`animate-pulse rounded-lg bg-slate-200/75 ${className}`} />;
+}
+
+/** Smooth circular spinner for buttons and loading panels. */
+export function Spinner({ size = "sm", className = "" }) {
+  const sizes = {
+    xs: "h-3 w-3 border-[1.5px]",
+    sm: "h-4 w-4 border-2",
+    md: "h-5 w-5 border-2",
+    lg: "h-7 w-7 border-[2.5px]",
+  };
+  return (
+    <span
+      role="status"
+      aria-label="Loading"
+      className={`inline-block rounded-full border-current border-t-transparent animate-spin shrink-0 ${
+        sizes[size] || sizes.sm
+      } ${className}`}
+    />
+  );
+}
+
+/** Standardized loading indicator with automatic slow-server reassurance. */
+export function LoadingState({
+  message = "Please wait a moment…",
+  submessage = null,
+  fullScreen = false,
+  inline = false,
+  className = "",
+}) {
+  const [slow, setSlow] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const hint =
+    submessage ||
+    (slow ? "Server may be waking up from sleep — thank you for your patience." : null);
+
+  if (inline) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className={`flex items-center gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-[#111827] ${className}`}
+      >
+        <Spinner size="sm" className="text-[#635BFF]" />
+        <div className="min-w-0">
+          <p className="font-semibold text-[#111827]">{message}</p>
+          {hint && <p className="text-[11px] text-[#64748B] mt-0.5">{hint}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  const content = (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`flex flex-col items-center justify-center text-center gap-2.5 ${className}`}
+    >
+      <div className="flex items-center gap-2.5 text-[#111827]">
+        <Spinner size={fullScreen ? "md" : "sm"} className="text-[#635BFF]" />
+        <span className="text-sm font-semibold">{message}</span>
+      </div>
+      {hint && <p className="text-xs text-[#64748B] max-w-sm leading-relaxed">{hint}</p>}
+    </div>
+  );
+
+  if (fullScreen) {
+    return <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">{content}</div>;
+  }
+
+  return <div className="py-12 px-4 flex items-center justify-center">{content}</div>;
 }
 
 /** Clean empty-state panel with icon, title, description, and optional action. */

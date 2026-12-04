@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { CheckCircle2, XCircle, AlertCircle, Shield, ArrowRight, Loader2 } from "lucide-react";
 import { api } from "../api";
+import { LoadingState, Spinner } from "../components/ui";
 
 export default function ApproveTokenView({ token }) {
   const [loading, setLoading] = useState(true);
@@ -58,10 +59,10 @@ export default function ApproveTokenView({ token }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-4 text-[#64748B]">
-        <Loader2 className="h-7 w-7 animate-spin text-[#635BFF] mb-3" />
-        <p className="text-sm font-medium">Verifying secure approval token…</p>
-      </div>
+      <LoadingState
+        fullScreen
+        message="Verifying secure approval token — please wait a moment…"
+      />
     );
   }
 
@@ -185,10 +186,10 @@ export default function ApproveTokenView({ token }) {
           <button
             disabled={submitting || isExpired}
             onClick={() => handleDecision("approved")}
-            className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition"
+            className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition"
           >
-            <CheckCircle2 className="h-4 w-4" />
-            {submitting ? "Processing…" : "Approve Action"}
+            {submitting ? <Spinner size="xs" className="text-white" /> : <CheckCircle2 className="h-4 w-4" />}
+            <span>{submitting ? "Please wait…" : "Approve Action"}</span>
           </button>
           <button
             disabled={submitting || isExpired}
