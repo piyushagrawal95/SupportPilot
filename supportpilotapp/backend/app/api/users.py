@@ -163,6 +163,43 @@ def delete_staff_user(
 
     return {"ok": True, "deleted": deleted}
 
+
+@router.delete("/customers/{customer_id}")
+def delete_customer_user(
+    customer_id: int,
+    current_user: dict = Depends(require_roles(["admin"])),
+):
+    """Remove a CloudNotes customer record from SupportPilot while preserving ticket audit history."""
+    with pool.connection() as conn:
+        conn.execute(
+            "update tickets set customer_id = null, updated_at = now() where customer_id = %s",
+            (customer_id,),
+        )
+        deleted = conn.execute(
+            "delete from customers where id = %s returning id, email, stripe_customer_id",
+            (customer_id,),
+        ).fetchone()
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Customer user not found")
+
+        audit.record_audit(
+            conn,
+            actor_type="staff",
+            actor_id=current_user["id"],
+            actor_role=current_user["role"],
+            actor_email=current_user["email"],
+            action="customer_deleted",
+            target_type="customer",
+            target_id=customer_id,
+            status="ok",
+            details={
+                "deleted_email": deleted.get("email"),
+                "stripe_customer_id": deleted.get("stripe_customer_id"),
+            },
+        )
+
+    return {"ok": True, "deleted": {"id": deleted["id"], "email": deleted.get("email")}}
+
 @router.post("/role-requests/{request_id}/decide")
 def decide_role_request(
     request_id: int,

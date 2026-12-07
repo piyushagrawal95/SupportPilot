@@ -430,3 +430,43 @@ def test_delete_staff_and_team_detaches_fk_references_and_audits(mocker):
     assert self_del.status_code == 400
 
 
+def test_delete_customer_detaches_tickets_and_audits_and_requires_admin(mocker):
+    headers = _admin_headers(mocker)
+    cust_conn = MagicMock()
+    cust_conn.execute.return_value.fetchone.return_value = {
+        "id": 44,
+        "email": "cust@cloudnotes.com",
+        "stripe_customer_id": "cus_test44",
+    }
+    cust_pool = MagicMock()
+    cust_pool.connection.return_value.__enter__.return_value = cust_conn
+    mocker.patch("app.api.users.pool", cust_pool)
+    audit_mock = mocker.patch("app.api.users.audit.record_audit")
+
+    res = client.delete("/api/users/customers/44", headers=headers)
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "deleted": {"id": 44, "email": "cust@cloudnotes.com"}}
+    all_sql = " ".join(c.args[0].lower() for c in cust_conn.execute.call_args_list)
+    assert "update tickets set customer_id = null" in all_sql
+    assert "delete from customers where id = %s" in all_sql
+    assert audit_mock.call_args.kwargs["action"] == "customer_deleted"
+
+    cust_conn.execute.return_value.fetchone.return_value = None
+    missing = client.delete("/api/users/customers/999", headers=headers)
+    assert missing.status_code == 404
+
+    agent_token = create_access_token({"id": 3, "email": "yash@cloudnotes.com", "role": "agent"})
+    sec_conn = MagicMock()
+    sec_conn.execute.return_value.fetchone.return_value = {
+        "id": 3, "auth_user_id": "u", "email": "yash@cloudnotes.com",
+        "name": "Yash", "role": "agent", "availability": "away",
+        "session_version": 1, "is_active": True,
+    }
+    sec_pool = MagicMock()
+    sec_pool.connection.return_value.__enter__.return_value = sec_conn
+    mocker.patch("app.core.security.pool", sec_pool)
+    forbidden = client.delete("/api/users/customers/44", headers={"Authorization": f"Bearer {agent_token}"})
+    assert forbidden.status_code == 403
+
+
+

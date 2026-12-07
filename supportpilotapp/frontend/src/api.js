@@ -156,6 +156,7 @@ export const api = {
   getUsersOverview: (search) => apiRequest(`/api/users/overview${search ? `?search=${encodeURIComponent(search)}` : ""}`),
   updateStaffRole: (id, role) => apiRequest(`/api/users/staff/${id}/role`, { method: "PUT", body: JSON.stringify({ role }) }),
   deleteStaffUser: (id) => apiRequest(`/api/users/staff/${id}`, { method: "DELETE" }),
+  deleteCustomer: (id) => apiRequest(`/api/users/customers/${id}`, { method: "DELETE" }),
   decideRoleRequest: (id, decision) => apiRequest(`/api/users/role-requests/${id}/decide`, { method: "POST", body: JSON.stringify({ decision }) }),
   getStaffInvitations: () => apiRequest("/api/users/invitations"),
   createStaffInvitation: (email, role = "agent", expires_hours = 48) =>

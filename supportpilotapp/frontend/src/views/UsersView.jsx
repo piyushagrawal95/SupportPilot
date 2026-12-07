@@ -111,6 +111,26 @@ export default function UsersView() {
     }
   };
 
+  const handleDeleteCustomer = async (customerId, email) => {
+    if (
+      !window.confirm(
+        `Remove ${email || "this customer"} from SupportPilot customers? Linked historical ticket records will be preserved.`
+      )
+    ) {
+      return;
+    }
+    setBusyAction(`del-cust-${customerId}`);
+    try {
+      await api.deleteCustomer(customerId);
+      setMsg({ type: "success", text: `${email || "Customer"} has been removed.` });
+      await loadData(search);
+    } catch (err) {
+      setMsg({ type: "error", text: err.message || "Failed to delete customer" });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleAddStaffSubmit = async (e) => {
     e.preventDefault();
     if (addingStaff) return;
@@ -425,12 +445,13 @@ export default function UsersView() {
                     <th className="py-3 px-4">Stripe Customer ID</th>
                     <th className="py-3 px-4">Registered Date</th>
                     <th className="py-3 px-4 text-center">Support Tickets</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] font-mono">
                   {data.customers?.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="py-8 text-center text-[#64748B] font-sans">
+                      <td colSpan={5} className="py-8 text-center text-[#64748B] font-sans">
                         No customer accounts found matching your search.
                       </td>
                     </tr>
@@ -452,6 +473,18 @@ export default function UsersView() {
                         </td>
                         <td className="py-3 px-4 text-center font-bold text-[#635BFF]">
                           {c.ticket_count || 0}
+                        </td>
+                        <td className="py-3 px-4 text-right font-sans">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomer(c.id, c.email)}
+                            disabled={busyAction === `del-cust-${c.id}`}
+                            className="p-1.5 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title="Remove customer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span className="text-[11px]">Remove</span>
+                          </button>
                         </td>
                       </tr>
                     ))
