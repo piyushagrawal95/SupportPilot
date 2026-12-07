@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=str(ENV_PATH), extra="ignore")
     supabase_url: str
     supabase_anon_key: str
+    supabase_jwt_secret: str = ""
     frontend_url: str = "http://localhost:5173"
     database_url: str
     stripe_secret_key: str

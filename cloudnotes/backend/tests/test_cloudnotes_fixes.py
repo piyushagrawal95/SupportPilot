@@ -114,10 +114,75 @@ def test_render_localhost_cors_warning_logged(caplog):
     assert warned is True
     assert "CORS CONFIGURATION WARNING" in caplog.text
 
-    with caplog.at_level("WARNING"):
-        warned_prod = check_render_cors_config(
-            frontend_url="https://cloudnotesai.vercel.app",
-            cors_origins="https://cloudnotesai.vercel.app",
-            environ={"RENDER": "true"},
-        )
+    warned_prod = check_render_cors_config(
+        frontend_url="https://cloudnotesai.vercel.app",
+        cors_origins="https://cloudnotesai.vercel.app",
+        environ={"RENDER": "true"},
+    )
     assert warned_prod is False
+
+
+@pytest.mark.anyio
+async def test_current_user_verifies_jwt_locally_and_uses_cache(mocker):
+    import jwt as pyjwt
+    from app import auth as cn_auth
+
+    cn_auth.clear_auth_caches()
+    secret = "test-supabase-jwt-secret-32-bytes-long!"
+    mocker.patch.object(cn_auth.settings, "supabase_jwt_secret", secret)
+
+    token = pyjwt.encode(
+        {"sub": "user-uuid-123", "email": "priya@example.com", "exp": time.time() + 300},
+        secret,
+        algorithm="HS256",
+    )
+    http_get = mocker.patch("app.auth.httpx.AsyncClient")
+
+    u1 = await cn_auth.current_user(authorization=f"Bearer {token}")
+    u2 = await cn_auth.current_user(authorization=f"Bearer {token}")
+    assert u1 == {"id": "user-uuid-123", "email": "priya@example.com"}
+    assert u2 == u1
+    # Never called /auth/v1/user because local JWT + cache handled it
+    assert http_get.call_count == 0
+
+    # Tampered token fails 401 locally without HTTP fallback
+    bad_token = pyjwt.encode(
+        {"sub": "user-uuid-123", "email": "priya@example.com", "exp": time.time() + 300},
+        "wrong-secret-key-not-matching-at-all!",
+        algorithm="HS256",
+    )
+    with pytest.raises(Exception) as exc:
+        await cn_auth.current_user(authorization=f"Bearer {bad_token}")
+    assert getattr(exc.value, "status_code", None) == 401
+    assert http_get.call_count == 0
+    cn_auth.clear_auth_caches()
+
+
+@pytest.mark.anyio
+async def test_current_user_falls_back_to_supabase_http_and_caches(mocker):
+    import jwt as pyjwt
+    from app import auth as cn_auth
+
+    cn_auth.clear_auth_caches()
+    mocker.patch.object(cn_auth.settings, "supabase_jwt_secret", "")
+    token = pyjwt.encode(
+        {"sub": "user-uuid-456", "email": "rahul@example.com", "exp": time.time() + 300},
+        "some-secret",
+        algorithm="HS256",
+    )
+
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = {"id": "user-uuid-456", "email": "rahul@example.com"}
+    mock_client = MagicMock()
+    mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
+    mock_client.get = mocker.AsyncMock(return_value=resp)
+    mocker.patch("app.auth.httpx.AsyncClient", return_value=mock_client)
+
+    u1 = await cn_auth.current_user(authorization=f"Bearer {token}")
+    u2 = await cn_auth.current_user(authorization=f"Bearer {token}")
+    assert u1 == {"id": "user-uuid-456", "email": "rahul@example.com"}
+    assert u2 == u1
+    # Second request hit short cache -> only 1 HTTP call total
+    assert mock_client.get.call_count == 1
+    cn_auth.clear_auth_caches()
