@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 import stripe
 from fastapi import FastAPI, HTTPException, Request
@@ -28,8 +29,45 @@ from app.services.scheduler import start_background_scheduler, stop_background_s
 
 stripe.api_key = settings.stripe_secret_key
 
+_log = logging.getLogger(__name__)
+
+
+def _is_localhost_url(url: str) -> bool:
+    low = (url or "").strip().lower()
+    return "localhost" in low or "127.0.0.1" in low
+
+
+def check_render_cors_config(
+    frontend_url: str | None = None,
+    cloudnotes_frontend_url: str | None = None,
+    cors_origins: str | None = None,
+    environ: dict[str, str] | None = None,
+) -> bool:
+    """Logs a loud startup warning if running on Render with localhost frontend URLs."""
+    env = os.environ if environ is None else environ
+    if not env.get("RENDER"):
+        return False
+    f_url = settings.frontend_url if frontend_url is None else frontend_url
+    cn_url = settings.cloudnotes_frontend_url if cloudnotes_frontend_url is None else cloudnotes_frontend_url
+    c_origins = settings.cors_origins if cors_origins is None else cors_origins
+    if _is_localhost_url(f_url) or _is_localhost_url(cn_url):
+        _log.warning(
+            "CORS CONFIGURATION WARNING: Running on Render with localhost URL "
+            "(FRONTEND_URL=%s, CLOUDNOTES_FRONTEND_URL=%s, CORS_ORIGINS=%s). "
+            "Set FRONTEND_URL=https://supportpilotai.vercel.app, "
+            "CLOUDNOTES_FRONTEND_URL=https://cloudnotesai.vercel.app, and "
+            "CORS_ORIGINS=https://supportpilotai.vercel.app,https://cloudnotesai.vercel.app!",
+            f_url,
+            cn_url,
+            c_origins,
+        )
+        return True
+    return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    check_render_cors_config()
     pool.open()
     with pool.connection() as conn:
         conn.execute("alter table staff_users add column if not exists reset_token_hash text;")
@@ -194,7 +232,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-_log = logging.getLogger(__name__)
+check_render_cors_config()
 
 
 @app.exception_handler(OperationalError)

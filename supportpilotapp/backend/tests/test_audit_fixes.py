@@ -622,6 +622,28 @@ def test_cors_preflight_rejects_arbitrary_vercel_subdomain():
     assert res.headers.get("access-control-allow-origin") is None
 
 
+def test_render_localhost_cors_warning_logged(caplog):
+    from app.main import check_render_cors_config
+
+    with caplog.at_level("WARNING"):
+        warned = check_render_cors_config(
+            frontend_url="http://localhost:5174",
+            cloudnotes_frontend_url="http://localhost:5173",
+            cors_origins="http://localhost:5174",
+            environ={"RENDER": "true"},
+        )
+    assert warned is True
+    assert "CORS CONFIGURATION WARNING" in caplog.text
+
+    warned_prod = check_render_cors_config(
+        frontend_url="https://supportpilotai.vercel.app",
+        cloudnotes_frontend_url="https://cloudnotesai.vercel.app",
+        cors_origins="https://supportpilotai.vercel.app,https://cloudnotesai.vercel.app",
+        environ={"RENDER": "true"},
+    )
+    assert warned_prod is False
+
+
 def test_get_my_active_chats_sql_and_response(mocker):
     token = create_access_token({"id": 3, "email": "yash@cloudnotes.com", "role": "agent"})
     mock_conn = MagicMock()

@@ -87,3 +87,37 @@ def test_chat_rate_limiter_prunes_stale_entries(mocker):
     assert "stale_user" not in cn_chat._chat_history
     assert "active_user" in cn_chat._chat_history
     cn_chat._chat_history.clear()
+
+
+def test_cors_preflight_allows_production_cloudnotes_origin():
+    res = client.options(
+        "/status",
+        headers={
+            "Origin": "https://cloudnotesai.vercel.app",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert res.status_code == 200
+    assert res.headers.get("access-control-allow-origin") == "https://cloudnotesai.vercel.app"
+
+
+def test_render_localhost_cors_warning_logged(caplog):
+    from app.main import check_render_cors_config
+
+    with caplog.at_level("WARNING"):
+        warned = check_render_cors_config(
+            frontend_url="http://localhost:5173",
+            cors_origins="http://localhost:5173",
+            environ={"RENDER": "true"},
+        )
+    assert warned is True
+    assert "CORS CONFIGURATION WARNING" in caplog.text
+
+    with caplog.at_level("WARNING"):
+        warned_prod = check_render_cors_config(
+            frontend_url="https://cloudnotesai.vercel.app",
+            cors_origins="https://cloudnotesai.vercel.app",
+            environ={"RENDER": "true"},
+        )
+    assert warned_prod is False

@@ -99,3 +99,13 @@ If a `.env` file, archive, or secret is ever exposed, rotate every credential be
 ### Frontend Environment Variables (Vite Build-Time Baking)
 - Keep only `.env.example` tracked in git (`.env`, `.env.*` are git-ignored).
 - Vite bakes `VITE_*` variables into the compiled JavaScript bundle **at build time**, not at runtime. Changing `VITE_API_URL` or any `VITE_*` variable in Vercel requires **triggering a fresh Redeploy** (with build cache cleared if needed) for changes to take effect.
+
+### Production CORS & Frontend URLs (Render)
+Set these exact production environment variables on Render (if `FRONTEND_URL` remains `localhost` while `RENDER` is set, both backends log a loud startup `CORS CONFIGURATION WARNING`):
+- **`cloudnotes/backend`**:
+  - `FRONTEND_URL=https://cloudnotesai.vercel.app`
+  - `CORS_ORIGINS=https://cloudnotesai.vercel.app`
+- **`supportpilotapp/backend`**:
+  - `FRONTEND_URL=https://supportpilotai.vercel.app`
+  - `CLOUDNOTES_FRONTEND_URL=https://cloudnotesai.vercel.app`
+  - `CORS_ORIGINS=https://supportpilotai.vercel.app,https://cloudnotesai.vercel.app`
