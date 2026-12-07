@@ -6,6 +6,7 @@ import MarkdownView from "./components/MarkdownView";
 import { Spinner, LoadingNotice } from "./components/Spinner";
 import { initCloudNotesScrollReveal } from "./utils/scrollReveal";
 import { useIdleLogout } from "./hooks/useIdleLogout";
+import { fetchSubscriptionWithRetry } from "./utils/subscriptionStatus";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -45,6 +46,9 @@ export default function App() {
   // Account modal state
   const [accountOpen, setAccountOpen] = useState(false);
   const [subLoading, setSubLoading] = useState(false);
+  const [subWakingUp, setSubWakingUp] = useState(false);
+  const [subError, setSubError] = useState(null);
+  const subRequestRef = useRef(0);
   const [subscription, setSubscription] = useState({
     subscribed: false,
     plan: "Free Tier",
@@ -155,10 +159,13 @@ export default function App() {
     return () => data.subscription.unsubscribe();
   }, []);
 
-  // Fetch real subscription status from backend
-  const refreshSubscription = (activeSession = session) => {
+  // Fetch real subscription status from backend with cold-start retries
+  const refreshSubscription = async (activeSession = session) => {
+    const reqId = ++subRequestRef.current;
     if (!activeSession) {
       setSubLoading(false);
+      setSubWakingUp(false);
+      setSubError(null);
       setSubscription({
         subscribed: false,
         plan: "Free Tier",
@@ -168,33 +175,49 @@ export default function App() {
       return;
     }
     setSubLoading(true);
-    fetchWithTimeout(`${API}/status`, {
-      headers: { Authorization: `Bearer ${activeSession.access_token}` },
-    })
-      .then(async (res) => {
-        if (res.status === 401) {
-          await supabase.auth.signOut().catch(() => {});
-          return null;
+    setSubWakingUp(false);
+    setSubError(null);
+
+    const result = await fetchSubscriptionWithRetry({
+      fetcher: () =>
+        fetchWithTimeout(`${API}/status`, {
+          headers: { Authorization: `Bearer ${activeSession.access_token}` },
+        }),
+      onWakingUp: () => {
+        if (subRequestRef.current === reqId) {
+          setSubWakingUp(true);
         }
-        if (res.ok) return res.json();
-        throw new Error("Status unavailable");
-      })
-      .then((data) => {
-        if (data) setSubscription(data);
-      })
-      .catch(() => {
-        setSubscription((prev) =>
-          prev.subscribed
-            ? prev
-            : {
-                subscribed: false,
-                plan: "Status Unavailable",
-                price: "Retry shortly",
-                cancel_at_period_end: false,
-              }
-        );
-      })
-      .finally(() => setSubLoading(false));
+      },
+      isCancelled: () => subRequestRef.current !== reqId,
+    });
+
+    if (subRequestRef.current !== reqId || result.cancelled) return;
+
+    if (result.unauthorized) {
+      await supabase.auth.signOut().catch(() => {});
+      setSubLoading(false);
+      return;
+    }
+
+    if (result.ok && result.data) {
+      setSubscription(result.data);
+      setSubWakingUp(false);
+      setSubError(null);
+    } else {
+      setSubWakingUp(Boolean(result.wakingUp));
+      setSubError(result.message || "Server is waking up, please wait");
+      setSubscription((prev) =>
+        prev.subscribed
+          ? prev
+          : {
+              subscribed: false,
+              plan: "Free Tier",
+              price: "$0 / month",
+              cancel_at_period_end: false,
+            }
+      );
+    }
+    setSubLoading(false);
   };
 
   useEffect(() => {
@@ -1077,7 +1100,27 @@ export default function App() {
                 </div>
 
                 {(subLoading || notesLoading) && (
-                  <LoadingNotice inline message="Syncing your workspace — please wait a moment…" />
+                  <LoadingNotice
+                    inline
+                    message={
+                      subWakingUp
+                        ? "Server is waking up, please wait…"
+                        : "Syncing your workspace — please wait a moment…"
+                    }
+                  />
+                )}
+
+                {!subLoading && subError && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-900">
+                    <span>{subError}</span>
+                    <button
+                      type="button"
+                      onClick={() => refreshSubscription(session)}
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 transition shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
                 )}
 
                 <div className="grid grid-cols-2 gap-3">
@@ -1967,6 +2010,23 @@ export default function App() {
                 <dd className="font-semibold text-ink">{subscription.price}</dd>
               </div>
             </dl>
+
+            {subLoading && subWakingUp && (
+              <LoadingNotice inline message="Server is waking up, please wait…" />
+            )}
+
+            {!subLoading && subError && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-900">
+                <span>{subError}</span>
+                <button
+                  type="button"
+                  onClick={() => refreshSubscription(session)}
+                  className="px-3 py-1 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 transition shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
 
             <div className="pt-2 space-y-2">
               {!subscription.subscribed ? (
