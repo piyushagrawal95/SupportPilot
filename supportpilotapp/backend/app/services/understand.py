@@ -15,6 +15,30 @@ _AMOUNT_RE = re.compile(
     re.IGNORECASE,
 )
 
+_IMMEDIATE_CANCEL_RE = re.compile(
+    r"\b(?:im+edi?at(?:e|ely|ly)?|right\s+now|asap|today|canc+el+\w*\s+now|end\s+now|stop\s+now|turant|abhi)\b",
+    re.IGNORECASE,
+)
+
+_PERIOD_END_CANCEL_RE = re.compile(
+    r"\b(?:at\s+(?:the\s+)?period\s+end|end\s+of\s+(?:the\s+)?(?:current\s+)?(?:billing\s+)?(?:period|cycle|month))\b",
+    re.IGNORECASE,
+)
+
+
+def detect_immediate_cancel(text: str | None) -> bool:
+    """Deterministic keyword check for immediate cancellation requests (handles common typos)."""
+    if not text:
+        return False
+    return bool(_IMMEDIATE_CANCEL_RE.search(text[:2000]))
+
+
+def detect_period_end_cancel(text: str | None) -> bool:
+    """Deterministic keyword check for explicit period-end cancellation requests."""
+    if not text:
+        return False
+    return bool(_PERIOD_END_CANCEL_RE.search(text[:2000]))
+
 
 def extract_requested_amount_cents(text: str | None) -> int | None:
     """Deterministically parses an explicit dollar refund amount from customer text (advisory only)."""
@@ -160,6 +184,7 @@ def understand(history: list[dict], new_message: str, raise_on_error: bool = Fal
                 {"role": "user", "content": user_prompt}]
 
     parsed_amount = extract_requested_amount_cents(new_message)
+    imm_flag = detect_immediate_cancel(new_message)
     # Safe stateless cache ONLY when history is empty and message contains no email/card digits (e.g., regression/FAQ probes)
     is_stateless_safe = (not recent) and ("@" not in new_message)
     last_err: Exception | None = None
@@ -168,7 +193,12 @@ def understand(history: list[dict], new_message: str, raise_on_error: bool = Fal
         try:
             raw = chat_completion(messages, json_mode=True, max_tokens=1000, allow_cache=is_stateless_safe)
             u = _parse(raw)
-            return u.model_copy(update={"requested_amount_cents": parsed_amount})
+            return u.model_copy(
+                update={
+                    "requested_amount_cents": parsed_amount,
+                    "wants_immediate_cancel": bool(u.wants_immediate_cancel) or imm_flag,
+                }
+            )
         except LLMError as e:
             last_err = e
             saw_llm_error = True

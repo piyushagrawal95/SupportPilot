@@ -527,3 +527,199 @@ def test_modify_stale_response_is_overridden_by_stripe_retrieve(mocker):
     assert res.status == "done"
     assert res.cancel_at_period_end is True
     assert res.period_end_ts == JAN_2_2027_TS
+
+
+@pytest.mark.parametrize(
+    "msg,expected_imm",
+    [
+        ("I want immediate cancellaation", True),
+        ("cancel it right now", True),
+        ("cancel today", True),
+        ("cancel my subscription asap", True),
+        ("cancel my subscription", False),
+    ],
+)
+def test_deterministic_immediate_cancel_keyword_and_typos(msg, expected_imm):
+    from app.services.understand import detect_immediate_cancel
+
+    assert detect_immediate_cancel(msg) is expected_imm
+
+
+def test_immediate_cancel_after_prior_full_refund_cancels_immediately_with_zero_refund(mocker):
+    from app.domain.policy import decide_cancellation
+
+    now = datetime.now(timezone.utc)
+    already_refunded_charge = ChargeFacts(
+        "ch_already_ref", 2000, 2000, now - timedelta(days=5), now - timedelta(days=5), now + timedelta(days=25)
+    )
+    limits = Limits(5000, 50000, 0, True, False, True)
+    d = decide_cancellation(already_refunded_charge, True, CustomerHistory(False), limits, now)
+    assert d.rule == "CANCEL_IMMEDIATE_NO_REFUND"
+    assert d.amount_cents == 0
+
+    # End-to-end through orchestrator with LLM flag False but text "I want immediate cancellaation"
+    _, r, u, _ = _setup_orchestrator_world(mocker, [already_refunded_charge], wants_immediate=False)
+    sub_active = _active_sub("sub_ref", cancel_at_period_end=False)
+    sub_canceled = _canceled_sub("sub_ref", canceled_at_ts=DEC_2_2026_TS)
+    mocker.patch(
+        "stripe.Subscription.list",
+        side_effect=lambda **kw: MagicMock(data=[sub_active] if kw.get("status") == "active" else []),
+    )
+    cancel_mock = mocker.patch("stripe.Subscription.cancel", return_value=sub_canceled)
+    mocker.patch("stripe.Subscription.retrieve", return_value=sub_canceled)
+    ref_mock = mocker.patch("app.services.actions.execute_refund")
+
+    act_conn = MagicMock()
+    act_conn.execute.return_value.fetchone.side_effect = [None, _open_settings(), {"id": 401}]
+    act_pool = MagicMock()
+    act_pool.connection.return_value.__enter__.return_value = act_conn
+    orig_exec = actions.execute_cancellation
+    mocker.patch(
+        "app.services.orchestrator.actions.execute_cancellation",
+        side_effect=lambda _p, **kw: orig_exec(act_pool, **kw),
+    )
+
+    events = list(orchestrator._handle_refund(301, "user-uuid-1", r, u, customer_reason="I want immediate cancellaation"))
+    reply = events[-1]
+    ref_mock.assert_not_called()
+    cancel_mock.assert_called_once()
+    assert reply["ticket_status"] == "resolved_by_ai"
+    assert reply["text"].startswith("You asked to cancel immediately;")
+    assert "$0.00 additional refund" in reply["text"]
+    assert "scheduled" not in reply["text"].lower()
+
+
+def test_immediate_cancel_older_than_30_days_acknowledges_request_and_explains_30_day_rule(mocker):
+    now = datetime.now(timezone.utc)
+    charges = [ChargeFacts("ch_old", 2000, 0, now - timedelta(days=40), now - timedelta(days=40), now + timedelta(days=20))]
+    _, r, u, _ = _setup_orchestrator_world(mocker, charges, wants_immediate=False)
+    sub_before = _active_sub("sub_old30", cancel_at_period_end=False)
+    sub_after = _active_sub("sub_old30", cancel_at_period_end=True, period_end_ts=JAN_2_2027_TS)
+    mocker.patch(
+        "stripe.Subscription.list",
+        side_effect=lambda **kw: MagicMock(data=[sub_before] if kw.get("status") == "active" else []),
+    )
+    modify_mock = mocker.patch("stripe.Subscription.modify", return_value=sub_after)
+    cancel_mock = mocker.patch("stripe.Subscription.cancel")
+    mocker.patch("stripe.Subscription.retrieve", return_value=sub_after)
+
+    act_conn = MagicMock()
+    act_conn.execute.return_value.fetchone.side_effect = [None, _open_settings(), {"id": 402}]
+    act_pool = MagicMock()
+    act_pool.connection.return_value.__enter__.return_value = act_conn
+    orig_exec = actions.execute_cancellation
+    mocker.patch(
+        "app.services.orchestrator.actions.execute_cancellation",
+        side_effect=lambda _p, **kw: orig_exec(act_pool, **kw),
+    )
+
+    events = list(orchestrator._handle_refund(302, "user-uuid-1", r, u, customer_reason="cancel today"))
+    reply = events[-1]
+    modify_mock.assert_called_once()
+    cancel_mock.assert_not_called()
+    assert reply["text"].startswith("You asked to cancel immediately;")
+    assert "older than 30 days" in reply["text"]
+    assert "scheduled to cancel on 2 Jan 2027" in reply["text"]
+
+
+def test_plain_cancel_my_subscription_stays_period_end(mocker):
+    now = datetime.now(timezone.utc)
+    charges = [ChargeFacts("ch_recent", 2000, 0, now - timedelta(days=5), now - timedelta(days=5), now + timedelta(days=25))]
+    _, r, u, _ = _setup_orchestrator_world(mocker, charges, wants_immediate=False)
+    sub_before = _active_sub("sub_plain", cancel_at_period_end=False)
+    sub_after = _active_sub("sub_plain", cancel_at_period_end=True, period_end_ts=JAN_2_2027_TS)
+    mocker.patch(
+        "stripe.Subscription.list",
+        side_effect=lambda **kw: MagicMock(data=[sub_before] if kw.get("status") == "active" else []),
+    )
+    modify_mock = mocker.patch("stripe.Subscription.modify", return_value=sub_after)
+    cancel_mock = mocker.patch("stripe.Subscription.cancel")
+    mocker.patch("stripe.Subscription.retrieve", return_value=sub_after)
+
+    act_conn = MagicMock()
+    act_conn.execute.return_value.fetchone.side_effect = [None, _open_settings(), {"id": 403}]
+    act_pool = MagicMock()
+    act_pool.connection.return_value.__enter__.return_value = act_conn
+    orig_exec = actions.execute_cancellation
+    mocker.patch(
+        "app.services.orchestrator.actions.execute_cancellation",
+        side_effect=lambda _p, **kw: orig_exec(act_pool, **kw),
+    )
+
+    events = list(orchestrator._handle_refund(303, "user-uuid-1", r, u, customer_reason="cancel my subscription"))
+    reply = events[-1]
+    modify_mock.assert_called_once()
+    cancel_mock.assert_not_called()
+    assert "scheduled to cancel on 2 Jan 2027" in reply["text"]
+    assert "You asked to cancel immediately" not in reply["text"]
+
+
+def _setup_multi_intent_world(mocker, charges):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {"stripe_customer_id": "cus_multi"},
+        _open_settings(),
+        {"total": 0},
+        None,
+        {"n": 0},
+        {"n": 0},
+        _open_settings(),  # load_limits for paired cancellation
+        {"total": 0},
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.services.orchestrator.pool", mock_pool)
+    mocker.patch("app.services.orchestrator.fetch_charge_facts", return_value=charges)
+    mocker.patch(
+        "app.services.orchestrator._end",
+        side_effect=lambda ticket_id, text, status, **cols: {
+            "type": "reply", "ticket_id": ticket_id, "text": text, "ticket_status": status, **cols
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "msg,expected_mode,expected_status,expected_phrase",
+    [
+        ("cancel immediately and refund me", "immediate", "resolved_by_ai", "cancelled immediately"),
+        ("refund me and cancel at period end", "period_end", "resolved_by_ai", "scheduled to cancel on 2 Jan 2027"),
+        ("refund me, then cancel", None, "waiting_for_customer", "Do you also want me to cancel now or at period end?"),
+    ],
+)
+def test_multi_intent_refund_and_cancel_handles_safely_without_double_refund(
+    mocker, msg, expected_mode, expected_status, expected_phrase
+):
+    now = datetime.now(timezone.utc)
+    charges = [ChargeFacts("ch_multi", 2000, 0, now - timedelta(days=3), now - timedelta(days=3), now + timedelta(days=27))]
+    _setup_multi_intent_world(mocker, charges)
+
+    refund_mock = mocker.patch(
+        "app.services.actions.execute_refund",
+        return_value=actions.ActionResult("done", "Refund issued", "re_multi", 2000),
+    )
+    cancel_exec_mock = mocker.patch(
+        "app.services.actions.execute_cancellation",
+        return_value=actions.ActionResult("done", "Cancelled", "sub_multi"),
+    )
+    sub_state = (
+        {"id": "sub_multi", "status": "canceled", "cancel_at_period_end": False, "canceled_at_ts": DEC_2_2026_TS}
+        if expected_mode == "immediate"
+        else {"id": "sub_multi", "status": "active", "cancel_at_period_end": True, "period_end_ts": JAN_2_2027_TS}
+    )
+    mocker.patch("app.services.actions.verify_subscription_state", return_value=sub_state)
+
+    r = Route("handle", intent="refund_request", use_case="refund", also="cancellation")
+    u = Understanding(intents=["refund_request", "cancel_subscription"])
+    events = list(orchestrator._handle_refund(310, "user-uuid-1", r, u, customer_reason=msg))
+    reply = events[-1]
+
+    # Refund happens at most once; cancellation never triggers a second refund
+    assert refund_mock.call_count == 1
+    assert reply["ticket_status"] == expected_status
+    assert expected_phrase.lower() in reply["text"].lower()
+    if expected_mode is None:
+        cancel_exec_mock.assert_not_called()
+    else:
+        cancel_exec_mock.assert_called_once()
+        assert cancel_exec_mock.call_args.kwargs["mode"] == expected_mode
+        assert cancel_exec_mock.call_args.kwargs["refund_amount_cents"] == 0

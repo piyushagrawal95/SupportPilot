@@ -53,6 +53,7 @@ def cancellation_reply_from_state(
     amount_cents: int = 0,
     just_executed: bool = True,
     wants_immediate_denied_old_charge: bool = False,
+    wants_immediate_requested: bool = False,
     approved_by_team: bool = False,
     ticket_id: int | None = None,
 ) -> tuple[str, str, str | None, str | None]:
@@ -66,8 +67,14 @@ def cancellation_reply_from_state(
         on_date = f" on {date_str}" if date_str else " at the end of your current billing period"
         if wants_immediate_denied_old_charge:
             text = (
-                "Because your latest payment is older than 30 days, an immediate refund cannot be issued. "
+                "You asked to cancel immediately; because your latest payment is older than 30 days, "
+                "an immediate refund and immediate cancellation cannot be issued. "
                 f"However, your subscription is scheduled to cancel{on_date}, and you keep access until then with no further charges."
+            )
+        elif wants_immediate_requested:
+            text = (
+                "You asked to cancel immediately; because no unused billing period remains to refund, "
+                f"your subscription is scheduled to cancel{on_date}, and you keep access until then with no further charges."
             )
         elif approved_by_team:
             text = (
@@ -82,14 +89,14 @@ def cancellation_reply_from_state(
         date_str = format_utc_date((sub_state or {}).get("canceled_at_ts"))
         if mode == "immediate" and just_executed:
             date_note = f" (effective {date_str})" if date_str else ""
-            refund_note = (
-                f", and a refund of {money(amount_cents)} for the unused portion has been issued"
-                if amount_cents > 0 else ""
-            )
+            if amount_cents > 0:
+                refund_note = f", and a refund of {money(amount_cents)} for the unused portion has been issued"
+            else:
+                refund_note = " with $0.00 additional refund because your payment was already refunded"
             prefix = (
-                "Your subscription cancellation has been approved by our team and completed"
+                "You asked to cancel immediately; your subscription cancellation has been approved by our team and completed"
                 if approved_by_team
-                else "Your subscription has been cancelled immediately"
+                else "You asked to cancel immediately; your subscription has been cancelled immediately"
             )
             return f"{prefix}{date_note}{refund_note}.", "resolved_by_ai", ("ai_after_approval" if approved_by_team else "ai"), None
 

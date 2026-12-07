@@ -146,6 +146,12 @@ def decide_cancellation(charge, wants_immediate, history, limits, now) -> Decisi
 
     amount = unused_cents(charge, now)
     if amount == 0:
+        if refundable_cents(charge) == 0:
+            return _gate_no_money(
+                "CANCEL_IMMEDIATE_NO_REFUND",
+                "Immediate cancellation ($0 additional refund because the payment was already refunded)",
+                limits,
+            )
         return _gate_no_money("CANCEL_AT_PERIOD_END", "Nothing left to refund, plan ends at the end of the billing period", limits)
     return _gate(amount, "CANCEL_IMMEDIATE_PARTIAL_REFUND", "Immediate cancellation with refund for the unused part", history, limits)
 

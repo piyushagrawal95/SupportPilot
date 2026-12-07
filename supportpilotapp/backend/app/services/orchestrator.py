@@ -19,14 +19,21 @@ from psycopg.types.json import Jsonb
 from app.core.config import settings
 from app.db.pool import pool
 from app.domain.decisions import Outcome
+from app.domain.facts import ChargeFacts
 from app.domain.guards import always_human_kind
-from app.domain.policy import decide_always_human
+from app.domain.policy import decide_always_human, decide_cancellation
 from app.services import actions, audit, email_templates, emailer, limits, replies
 from app.services.actions import _log
 from app.services.limits import load_history, load_limits
 from app.services.planner import PRIORITY, plan_refund, route
 from app.services.stripe_facts import CustomerNotLinked, fetch_account_summary, fetch_charge_facts, get_stripe_customer_id
-from app.services.understand import extract_requested_amount_cents, forced_handoff_reason, understand
+from app.services.understand import (
+    detect_immediate_cancel,
+    detect_period_end_cancel,
+    extract_requested_amount_cents,
+    forced_handoff_reason,
+    understand,
+)
 from app.services.general import general_answer
 
 log = logging.getLogger(__name__)
@@ -881,7 +888,8 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: 
             ]
         })
 
-    wants_imm = getattr(u, "wants_immediate_cancel", False) if u else False
+    wants_imm = bool(getattr(u, "wants_immediate_cancel", False)) or detect_immediate_cancel(customer_reason)
+    wants_period_end = detect_period_end_cancel(customer_reason) and not wants_imm
     target_period = getattr(u, "target_period", "latest") if u else "latest"
     requested_amount_cents = (
         getattr(u, "requested_amount_cents", None) if u else None
@@ -973,7 +981,10 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: 
     if r.intent == "cancel_subscription":
         mode = (
             "immediate"
-            if (d.rule == "CANCEL_IMMEDIATE_PARTIAL_REFUND" or "CANCEL_IMMEDIATE_PARTIAL_REFUND" in (d.reason or ""))
+            if (
+                d.rule in ("CANCEL_IMMEDIATE_PARTIAL_REFUND", "CANCEL_IMMEDIATE_NO_REFUND")
+                or "CANCEL_IMMEDIATE" in (d.reason or "")
+            )
             else "period_end"
         )
         if d.outcome == Outcome.BLOCK:
@@ -1055,6 +1066,7 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: 
             amount_cents=d.amount_cents,
             just_executed=(res.status == "done"),
             wants_immediate_denied_old_charge=wants_imm_denied_old,
+            wants_immediate_requested=wants_imm,
             ticket_id=ticket_id,
         )
         yield _end(
@@ -1099,25 +1111,141 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: 
         pool, ticket_id=ticket_id, stripe_customer_id=scid, charge_id=plan.charge.charge_id,
         amount_cents=d.amount_cents, executed_by="ai_auto", use_case=r.use_case)
 
-    if res.status == "done":
+    if res.status in ("done", "already_done"):
         refund_card = {
             "kind": "refund_status",
-            "title": "Refund Processed via Stripe",
+            "title": "Refund Processed via Stripe" if res.status == "done" else "Refund Already Completed",
             "amount": replies.money(res.amount_cents),
             "status": "succeeded",
             "ticket_id": ticket_id,
         }
-        yield _end(ticket_id, replies.refund_done(res.amount_cents, is_dup) + also, "resolved_by_ai",
-                   card=refund_card, use_case=r.use_case, resolved_by="ai")
-    elif res.status == "already_done":
-        refund_card = {
-            "kind": "refund_status",
-            "title": "Refund Already Completed",
-            "amount": replies.money(res.amount_cents),
-            "status": "succeeded",
-            "ticket_id": ticket_id,
-        }
-        yield _end(ticket_id, replies.refund_already_done(res.amount_cents) + also, "resolved_by_ai",
+        base_msg = (
+            replies.refund_done(res.amount_cents, is_dup)
+            if res.status == "done"
+            else replies.refund_already_done(res.amount_cents)
+        )
+
+        # Multi-intent: refund + cancellation in the same message. Never leave the user subscribed silently,
+        # and never issue a second refund for the same charge.
+        if r.also == "cancellation":
+            if wants_imm or wants_period_end:
+                refunded_charge = ChargeFacts(
+                    plan.charge.charge_id,
+                    plan.charge.amount_cents,
+                    plan.charge.amount_cents,
+                    plan.charge.created_at,
+                    plan.charge.period_start,
+                    plan.charge.period_end,
+                )
+                with pool.connection() as conn:
+                    cancel_limits = load_limits(conn, "cancellation")
+                    _log(conn, ticket_id, "paired_cancellation_evaluated", "system", {
+                        "wants_immediate": wants_imm,
+                        "wants_period_end": wants_period_end,
+                    })
+                d_cancel = decide_cancellation(refunded_charge, wants_imm, history, cancel_limits, now)
+                c_mode = (
+                    "immediate"
+                    if d_cancel.rule in ("CANCEL_IMMEDIATE_PARTIAL_REFUND", "CANCEL_IMMEDIATE_NO_REFUND")
+                    else "period_end"
+                )
+                if d_cancel.outcome == Outcome.ALLOW:
+                    yield _status("Updating your subscription…")
+                    c_res = actions.execute_cancellation(
+                        pool,
+                        ticket_id=ticket_id,
+                        stripe_customer_id=scid,
+                        mode=c_mode,
+                        refund_amount_cents=0,
+                        charge_id=plan.charge.charge_id,
+                        executed_by="ai_auto",
+                    )
+                    if c_res.status in ("done", "already_done"):
+                        try:
+                            sub_state = actions.verify_subscription_state(scid, subscription_id=c_res.stripe_ref)
+                        except stripe.StripeError as e:
+                            yield _end(
+                                ticket_id,
+                                f"{base_msg} I couldn't verify your subscription cancellation with Stripe right now ({e}), so I've handed ticket #{ticket_id} to our support team to confirm.",
+                                "needs_human",
+                                card=refund_card,
+                                use_case=r.use_case,
+                                handoff_reason=f"paired cancellation verification failed: {e}",
+                            )
+                            return
+                        wants_imm_denied_old = bool(
+                            c_mode == "period_end" and wants_imm and (now - plan.charge.created_at > timedelta(days=30))
+                        )
+                        c_text, c_status, c_resolved_by, c_handoff = replies.cancellation_reply_from_state(
+                            sub_state,
+                            mode=c_mode,
+                            amount_cents=0,
+                            just_executed=(c_res.status == "done"),
+                            wants_immediate_denied_old_charge=wants_imm_denied_old,
+                            wants_immediate_requested=wants_imm,
+                            ticket_id=ticket_id,
+                        )
+                        sep = " " if base_msg.rstrip().endswith((".", "!", "?")) else ". "
+                        yield _end(
+                            ticket_id,
+                            f"{base_msg.rstrip()}{sep}{c_text}",
+                            c_status,
+                            card=refund_card,
+                            use_case=r.use_case,
+                            resolved_by=c_resolved_by,
+                            handoff_reason=c_handoff,
+                        )
+                        return
+                    if c_res.status == "blocked":
+                        yield _request_approval(
+                            ticket_id,
+                            plan.charge,
+                            0,
+                            "cancellation",
+                            c_res.code,
+                            c_res.reason,
+                            False,
+                            "",
+                            action_type="cancel_subscription",
+                            mode=c_mode,
+                        )
+                        return
+                    yield _end(
+                        ticket_id,
+                        f"{base_msg} However, I could not cancel your subscription automatically ({c_res.reason}), so I've handed ticket #{ticket_id} to our support team.",
+                        "needs_human",
+                        card=refund_card,
+                        use_case=r.use_case,
+                        handoff_reason=f"paired cancellation {c_res.status}: {c_res.reason}",
+                    )
+                    return
+                if d_cancel.outcome == Outcome.NEEDS_APPROVAL:
+                    yield _request_approval(
+                        ticket_id,
+                        plan.charge,
+                        0,
+                        "cancellation",
+                        d_cancel.rule,
+                        d_cancel.reason,
+                        False,
+                        "",
+                        action_type="cancel_subscription",
+                        mode=c_mode,
+                    )
+                    return
+
+            # Ambiguous cancellation timing (e.g. "refund me, then cancel"): ask immediately and wait for customer
+            sep = " " if base_msg.rstrip().endswith((".", "!", "?")) else ". "
+            yield _end(
+                ticket_id,
+                f"{base_msg.rstrip()}{sep}Do you also want me to cancel now or at period end?",
+                "waiting_for_customer",
+                card=refund_card,
+                use_case=r.use_case,
+            )
+            return
+
+        yield _end(ticket_id, base_msg + also, "resolved_by_ai",
                    card=refund_card, use_case=r.use_case, resolved_by="ai")
     elif res.status == "blocked":      # lock ke andar limit/cap lag gaya: insaan decide karega
         yield _request_approval(
