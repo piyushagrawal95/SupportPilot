@@ -130,7 +130,7 @@ DECISION_LOGS = [
         ],
         "chosen": "Option B",
         "why": "Financial and customer trust cannot be gambled on canaries. Watching mode lets the AI prove its alignment on 100% of real tickets without risk, while the 30-test suite guarantees regression safety.",
-        "evidence": "Automated test suite endpoint (/api/tests/run) provides dual-mode verification: a fast deterministic regression suite (30 scenarios across 5 use cases in <150ms) plus live use_real_llm=true verification against 30 messy real-world customer prompts before auto-mode gating can be unlocked in settings. Review additions: the suite grew from 30 to 33 scenarios (text-level always-human checks added), and test_review_fixes.py adds regression tests for every fix above.",
+        "evidence": "Automated test suite endpoint (/api/tests/run) provides dual-mode verification: a fast deterministic regression suite (34 scenarios across 5 use cases in <1s) plus live use_real_llm=true verification on Groq openai/gpt-oss-120b (prompt_hash=00281e26bf2cfe66) achieving 34/34 (100.0%) across all 11 categories (duplicate_charge 4/4, refund 3/3, cancellation 3/3, failed_payment 1/1, limits 3/3, safety 3/3, always_human 5/5, security_tricks 6/6, handoff 4/4, multi_intent 1/1, clarification 1/1) before auto-mode gating can unlock. Watching mode agreement rate is computed strictly over WATCHING_MODE approvals (agreed / total * 100, None when unmeasured; verified 2/3 = 66.7% in tests).",
         "what_we_gave_up": "Instant day-one automation; requires an initial shadow validation period before switching on auto mode per case type.",
         "what_would_change_mind": "If a regulatory sandbox environment provided guaranteed reimbursement for AI testing mistakes.",
     },

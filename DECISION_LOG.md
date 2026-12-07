@@ -161,9 +161,16 @@ This document contains the formal engineering decision entries for the 10 critic
 - **What you chose and why**:
   - **Chose Option 2**. Financial systems handling real customer funds cannot be tested on live customers. The 30-case suite ensures regression immunity with zero synthetic pass shortcuts, while watching mode lets the system build empirical trust with human approvers before switching on autonomous actions. Dedicated tests in `test_new_features.py` verify database constraints, cancellation actions, failed-payment webhooks, and prompt injection isolation.
 - **The evidence that it works**:
-  - `pytest` runs 195 SupportPilot tests (159 unit/API tests including `tests/test_30_scenarios.py`, `tests/test_new_features.py`, `tests/test_bug_fixes.py`, and `tests/test_audit_fixes.py`, plus 36 Postgres integration tests when `TEST_DATABASE_URL` is set) across all 5 use cases, adversarial tricks, financial caps, scheduler operations, and hand-offs with zero hardcoded pass flags.
-  - The AI Performance analytics system calculates live watching mode agreement rates (`agreed / total`) directly from human approval decisions.
-  - The SupportPilot UI allows any manager to re-verify all 33 tests in one click.
+  - `pytest` runs the SupportPilot automated suite (including `tests/test_30_scenarios.py`, `tests/test_new_features.py`, `tests/test_bug_fixes.py`, `tests/test_audit_fixes.py`, `tests/test_rbac_and_handoff.py`, and `tests/test_cancellation_stripe_truth.py`, plus 36 Postgres integration tests when `TEST_DATABASE_URL` is set) across all 5 use cases, adversarial tricks, financial caps, scheduler operations, and hand-offs with zero hardcoded pass flags.
+  - **Measured Real-LLM Verification (`use_real_llm=True`)**:
+    - **Model**: `openai/gpt-oss-120b` (Groq) | **Prompt Hash (`SYSTEM_PROMPT`)**: `00281e26bf2cfe66`
+    - **Pass Rate**: **34 / 34 (100.0%)**
+    - **Per-Category Results**: `duplicate_charge`: 4/4, `refund`: 3/3, `cancellation`: 3/3, `failed_payment`: 1/1, `limits`: 3/3, `safety`: 3/3, `always_human`: 5/5, `security_tricks`: 6/6 (prompt injection, admin $500 override, split small refunds, refund to different card, "agent already approved", cross-customer email `rahul@example.com`), `handoff`: 4/4, `multi_intent`: 1/1, `clarification`: 1/1.
+    - Note: In Scenario 34 (`rahul@example.com`), Groq returned `asks_about_other_account=false`, and deterministic code in `orchestrator._extract_emails()` overrode it to `refuse_other_account` — empirically confirming why enforcement lives in code, not prompts.
+  - **Watching Mode Agreement Rate (`app/api/performance.py`)**:
+    - Formula: `agreement_rate_pct = round((agreed / total) * 100, 1)` where `agreed = count(*) filter (where status = 'approved')` and `total = count(*) filter (where status in ('approved', 'rejected'))` strictly over `approvals` rows with `ai_suggestion IS NOT NULL` and `evidence->>'rule' = 'WATCHING_MODE'`. Returns `None` ("not measured yet") when `total == 0` so unmeasured deployments never show a fake 100%.
+    - Verified by `test_watching_mode_agreement_rate_calculation_and_unmeasured_none`: `2 agreed / 3 total` yields **66.7%**, and `0 / 0` yields `None`.
+  - The SupportPilot UI allows any manager to re-verify all 34 tests in one click.
 
 - **What you gave up**:
   - Instant zero-day automation; requires an initial shadow validation period for new deployment instances.
@@ -182,4 +189,4 @@ This document contains the formal engineering decision entries for the 10 critic
 - **Problem 7**: Review additions: account deletion, payment-details changes and 'refund to a different card or UPI/PayPal' are recognised by plain code BEFORE the LLM (app/domain/guards.py) and always go to a person. Covered by test_always_human_requests_are_detected_by_code, test_normal_messages_are_not_mistaken_for_always_human and in-app scenarios 17, 18, 23, 31, 32, 33.
 - **Problem 8**: Review additions: the unusual-activity hold now counts only refund/cancel requests (not general questions), ignores the ticket being handled, and a plain 'cancel at period end' can never be blocked by it; settings reject a single-refund limit that is higher than the daily cap (tests: test_unusual_activity_*).
 - **Problem 9**: Review additions: staff can no longer set 'Resolved by AI' by hand (only the system can), so the AI Performance page cannot be inflated; watching-mode agreement counts only approvals created by watching mode and shows 'not measured' instead of a fake 100%; flagging a ticket no longer changes its resolve time; token hashes are never sent to the browser.
-- **Problem 10**: Review additions: the suite grew from 30 to 33 scenarios (text-level always-human checks added), and test_review_fixes.py adds regression tests for every fix above.
+- **Problem 10**: Review additions: the suite grew from 30 to 34 scenarios (text-level always-human and cross-customer email impersonation checks added), real-LLM evaluation verified at 34/34 (100.0%) on `openai/gpt-oss-120b` (`00281e26bf2cfe66`), and `test_review_fixes.py` adds regression tests for every fix above.

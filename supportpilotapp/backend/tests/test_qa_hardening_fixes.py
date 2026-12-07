@@ -600,4 +600,41 @@ def test_settings_blocks_enabling_new_auto_mode_when_hash_stale(mocker):
     assert "Retest suite before enabling" in res.json()["detail"]
 
 
+def test_watching_mode_agreement_rate_calculation_and_unmeasured_none(mocker):
+    headers = _admin_headers(mocker)
+
+    # Case 1: 2 agreed, 1 disagreed -> 66.7%
+    perf_conn = MagicMock()
+    perf_conn.execute.return_value.fetchone.side_effect = [
+        {"count": 3, "total_cents": 6000},
+        {"count": 2, "total_cents": 12000},
+        {"count": 1},
+        {"count": 0},
+        {"agreed": 2, "disagreed": 1, "total": 3},
+        {"avg_seconds": 12},
+    ]
+    perf_conn.execute.return_value.fetchall.return_value = []
+    perf_pool = MagicMock()
+    perf_pool.connection.return_value.__enter__.return_value = perf_conn
+    mocker.patch("app.api.performance.pool", perf_pool)
+
+    r1 = client.get("/api/performance", headers=headers)
+    assert r1.status_code == 200
+    wm1 = r1.json()["watching_mode"]
+    assert wm1 == {"total_suggestions": 3, "agreed": 2, "disagreed": 1, "agreement_rate_pct": 66.7}
+
+    # Case 2: 0 suggestions -> agreement_rate_pct is None (not fake 100%)
+    perf_conn.execute.return_value.fetchone.side_effect = [
+        {"count": 0, "total_cents": 0},
+        {"count": 0, "total_cents": 0},
+        {"count": 0},
+        {"count": 0},
+        {"agreed": 0, "disagreed": 0, "total": 0},
+        {"avg_seconds": 0},
+    ]
+    r2 = client.get("/api/performance", headers=headers)
+    assert r2.status_code == 200
+    assert r2.json()["watching_mode"]["agreement_rate_pct"] is None
+
+
 
