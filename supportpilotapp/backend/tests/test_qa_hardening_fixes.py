@@ -432,26 +432,69 @@ def test_delete_staff_and_team_detaches_fk_references_and_audits(mocker):
 
 def test_delete_customer_detaches_tickets_and_audits_and_requires_admin(mocker):
     headers = _admin_headers(mocker)
-    cust_conn = MagicMock()
-    cust_conn.execute.return_value.fetchone.return_value = {
+    cust_row = {
         "id": 44,
         "email": "cust@cloudnotes.com",
         "stripe_customer_id": "cus_test44",
+        "cloudnotes_user_id": "11111111-1111-1111-1111-111111111111",
     }
+    cust_conn = MagicMock()
+    # 1) unconfigured Supabase -> warns and removes local DB row
+    cust_conn.execute.return_value.fetchone.side_effect = [
+        cust_row,            # select customer
+        {"reg": "notes"},    # to_regclass('public.notes')
+        {"reg": None},       # to_regclass('public.chat_rate_limits')
+        cust_row,            # delete from customers returning ...
+    ]
     cust_pool = MagicMock()
     cust_pool.connection.return_value.__enter__.return_value = cust_conn
     mocker.patch("app.api.users.pool", cust_pool)
+    mocker.patch("app.api.users.app_settings.supabase_url", "")
+    mocker.patch("app.api.users.app_settings.supabase_service_role_key", "")
     audit_mock = mocker.patch("app.api.users.audit.record_audit")
 
     res = client.delete("/api/users/customers/44", headers=headers)
     assert res.status_code == 200
-    assert res.json() == {"ok": True, "deleted": {"id": 44, "email": "cust@cloudnotes.com"}}
+    body = res.json()
+    assert body["ok"] is True
+    assert body["supabase_auth_deleted"] is False
+    assert "SUPABASE_SERVICE_ROLE_KEY" in body["warning"]
     all_sql = " ".join(c.args[0].lower() for c in cust_conn.execute.call_args_list)
     assert "update tickets set customer_id = null" in all_sql
+    assert "delete from notes where user_id = %s::uuid" in all_sql
     assert "delete from customers where id = %s" in all_sql
     assert audit_mock.call_args.kwargs["action"] == "customer_deleted"
 
-    cust_conn.execute.return_value.fetchone.return_value = None
+    # 2) configured Supabase -> deletes from Supabase Auth admin endpoint + no warning
+    cust_conn2 = MagicMock()
+    cust_conn2.execute.return_value.fetchone.side_effect = [cust_row, {"reg": None}, {"reg": None}, cust_row]
+    cust_pool2 = MagicMock()
+    cust_pool2.connection.return_value.__enter__.return_value = cust_conn2
+    mocker.patch("app.api.users.pool", cust_pool2)
+    mocker.patch("app.api.users.app_settings.supabase_url", "https://example.supabase.co")
+    mocker.patch("app.api.users.app_settings.supabase_service_role_key", "service-role-test")
+    del_http = mocker.patch("app.api.users.httpx.delete", return_value=MagicMock(status_code=204))
+
+    res_sb = client.delete("/api/users/customers/44", headers=headers)
+    assert res_sb.status_code == 200
+    assert res_sb.json()["supabase_auth_deleted"] is True
+    assert res_sb.json()["warning"] is None
+    assert del_http.call_args.args[0] == "https://example.supabase.co/auth/v1/admin/users/11111111-1111-1111-1111-111111111111"
+
+    # 3) Supabase Auth failure fails closed (502) BEFORE deleting local DB record
+    cust_conn3 = MagicMock()
+    cust_conn3.execute.return_value.fetchone.return_value = cust_row
+    cust_pool3 = MagicMock()
+    cust_pool3.connection.return_value.__enter__.return_value = cust_conn3
+    mocker.patch("app.api.users.pool", cust_pool3)
+    mocker.patch("app.api.users.httpx.delete", return_value=MagicMock(status_code=500))
+
+    res_fail = client.delete("/api/users/customers/44", headers=headers)
+    assert res_fail.status_code == 502
+    assert not any("delete from customers" in c.args[0].lower() for c in cust_conn3.execute.call_args_list)
+
+    # 4) Missing customer -> 404
+    cust_conn3.execute.return_value.fetchone.return_value = None
     missing = client.delete("/api/users/customers/999", headers=headers)
     assert missing.status_code == 404
 

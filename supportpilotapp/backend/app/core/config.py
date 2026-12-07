@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     jwt_secret: str
     frontend_url: str = "http://localhost:5174"
     cloudnotes_frontend_url: str = "http://localhost:5173"
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
     cors_origins: str = "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174,http://localhost:3000"
 
 def assert_stripe_test_key(key:str) -> None:

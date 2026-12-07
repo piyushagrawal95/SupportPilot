@@ -114,15 +114,22 @@ export default function UsersView() {
   const handleDeleteCustomer = async (customerId, email) => {
     if (
       !window.confirm(
-        `Remove ${email || "this customer"} from SupportPilot customers? Linked historical ticket records will be preserved.`
+        `Permanently remove ${email || "this customer"}? This deletes their CloudNotes login (when Supabase Admin is configured) and SupportPilot customer record while preserving historical ticket logs.`
       )
     ) {
       return;
     }
     setBusyAction(`del-cust-${customerId}`);
     try {
-      await api.deleteCustomer(customerId);
-      setMsg({ type: "success", text: `${email || "Customer"} has been removed.` });
+      const res = await api.deleteCustomer(customerId);
+      if (res?.warning) {
+        setMsg({ type: "warning", text: res.warning });
+      } else {
+        setMsg({
+          type: "success",
+          text: `${email || "Customer"} and their CloudNotes login have been removed.`,
+        });
+      }
       await loadData(search);
     } catch (err) {
       setMsg({ type: "error", text: err.message || "Failed to delete customer" });
@@ -237,6 +244,8 @@ export default function UsersView() {
           className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between ${
             msg.type === "success"
               ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : msg.type === "warning"
+              ? "bg-amber-50 border-amber-200 text-amber-900"
               : "bg-rose-50 border-rose-200 text-rose-800"
           }`}
         >

@@ -2,6 +2,7 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Literal
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from app.core.config import settings as app_settings
@@ -164,17 +165,64 @@ def delete_staff_user(
     return {"ok": True, "deleted": deleted}
 
 
+def _delete_supabase_auth_user(cloudnotes_user_id: str | None) -> bool:
+    """Revoke customer login in Supabase Auth via Admin API when configured. Returns True if revoked."""
+    sb_url = (app_settings.supabase_url or "").strip().rstrip("/")
+    sb_key = (app_settings.supabase_service_role_key or "").strip()
+    if not cloudnotes_user_id or not sb_url or not sb_key:
+        return False
+
+    try:
+        resp = httpx.delete(
+            f"{sb_url}/auth/v1/admin/users/{cloudnotes_user_id}",
+            headers={"Authorization": f"Bearer {sb_key}", "apikey": sb_key},
+            timeout=15.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to revoke customer login in Supabase Auth. Please retry.",
+        ) from exc
+
+    if resp.status_code in (200, 204, 404):
+        return True
+    raise HTTPException(
+        status_code=502,
+        detail=f"Supabase Auth admin delete failed ({resp.status_code}). Customer record was kept.",
+    )
+
+
 @router.delete("/customers/{customer_id}")
 def delete_customer_user(
     customer_id: int,
     current_user: dict = Depends(require_roles(["admin"])),
 ):
-    """Remove a CloudNotes customer record from SupportPilot while preserving ticket audit history."""
+    """Remove a CloudNotes customer record (and revoke Supabase Auth login when configured)."""
+    with pool.connection() as conn:
+        customer = conn.execute(
+            "select id, email, stripe_customer_id, cloudnotes_user_id from customers where id = %s",
+            (customer_id,),
+        ).fetchone()
+        if not customer:
+            raise HTTPException(status_code=404, detail="Customer user not found")
+
+    uid = str(customer["cloudnotes_user_id"]) if customer.get("cloudnotes_user_id") else None
+    # Revoke Supabase Auth account outside DB connection & before local deletion so failures fail closed.
+    supabase_auth_deleted = _delete_supabase_auth_user(uid)
+
     with pool.connection() as conn:
         conn.execute(
             "update tickets set customer_id = null, updated_at = now() where customer_id = %s",
             (customer_id,),
         )
+        if uid:
+            notes_tbl = conn.execute("select to_regclass('public.notes') as reg").fetchone()
+            if notes_tbl and notes_tbl.get("reg"):
+                conn.execute("delete from notes where user_id = %s::uuid", (uid,))
+            rl_tbl = conn.execute("select to_regclass('public.chat_rate_limits') as reg").fetchone()
+            if rl_tbl and rl_tbl.get("reg"):
+                conn.execute("delete from chat_rate_limits where user_id = %s", (uid,))
+
         deleted = conn.execute(
             "delete from customers where id = %s returning id, email, stripe_customer_id",
             (customer_id,),
@@ -195,10 +243,21 @@ def delete_customer_user(
             details={
                 "deleted_email": deleted.get("email"),
                 "stripe_customer_id": deleted.get("stripe_customer_id"),
+                "supabase_auth_deleted": supabase_auth_deleted,
             },
         )
 
-    return {"ok": True, "deleted": {"id": deleted["id"], "email": deleted.get("email")}}
+    warning = (
+        None
+        if supabase_auth_deleted
+        else "Removed from SupportPilot DB only. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the backend to also delete the CloudNotes login."
+    )
+    return {
+        "ok": True,
+        "deleted": {"id": deleted["id"], "email": deleted.get("email")},
+        "supabase_auth_deleted": supabase_auth_deleted,
+        "warning": warning,
+    }
 
 @router.post("/role-requests/{request_id}/decide")
 def decide_role_request(
