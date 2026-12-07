@@ -1,5 +1,6 @@
 .env
-.env.local
+.env.*
+!.env.example
 *.env
 venv/
 .venv/
@@ -10,3 +11,4 @@ __pycache__/
 dist/
 .coverage
 htmlcov/
+*.zip

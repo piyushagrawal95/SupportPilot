@@ -42,3 +42,59 @@ def test_setup_staff_generates_strong_random_passwords():
     assert len(pw1) >= 12
     validate_password_strength(pw1)
     validate_password_strength(pw2)
+
+
+def test_clean_submission_zip_excludes_secrets_and_artifacts(tmp_path):
+    import importlib.util
+    import zipfile
+
+    spec = importlib.util.spec_from_file_location("create_clean_submission_zip", REPO_ROOT / "create_clean_submission_zip.py")
+    zip_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(zip_mod)
+
+    # Create allowed source and .env.example files
+    (tmp_path / "README.md").write_text("hi", encoding="utf-8")
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / ".env.example").write_text("KEY=example", encoding="utf-8")
+    (tmp_path / "backend" / "app.py").write_text("print('ok')", encoding="utf-8")
+
+    # Create forbidden files and directories
+    for env_name in (".env", ".env.local", ".env.production", ".env.staging", "secret.env"):
+        (tmp_path / "backend" / env_name).write_text("SECRET=123", encoding="utf-8")
+    for d in ("venv", "node_modules", "dist", "__pycache__", ".pytest_cache"):
+        p = tmp_path / "backend" / d
+        p.mkdir()
+        (p / "junk.txt").write_text("junk", encoding="utf-8")
+    (tmp_path / "backend" / "mod.pyc").write_bytes(b"pyc")
+    (tmp_path / "nested.zip").write_bytes(b"PK")
+
+    out_zip = zip_mod.make_clean_zip(tmp_path / "out.zip", root_dir=tmp_path)
+    with zipfile.ZipFile(out_zip, "r") as zf:
+        names = set(zf.namelist())
+
+    assert names == {"README.md", "backend/.env.example", "backend/app.py"}
+
+
+def test_verify_zip_clean_fails_when_secret_present(tmp_path):
+    import importlib.util
+    import zipfile
+    import pytest
+
+    spec = importlib.util.spec_from_file_location("create_clean_submission_zip", REPO_ROOT / "create_clean_submission_zip.py")
+    zip_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(zip_mod)
+
+    bad_zip = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("backend/.env", "SECRET=real")
+
+    with pytest.raises(RuntimeError, match="forbidden entries"):
+        zip_mod.verify_zip_clean(bad_zip)
+
+
+def test_frontend_gitignores_ignore_env_files():
+    for rel in ("cloudnotes/frontend/.gitignore", "supportpilotapp/frontend/.gitignore"):
+        content = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert ".env" in content
+        assert ".env.*" in content
+        assert "!.env.example" in content
