@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth import current_user
 from app.config import settings
 from app.db import pool
+from app.migrations import run_migrations
 from app import billing,chat,notes
 
 log = logging.getLogger(__name__)
@@ -43,15 +44,7 @@ def check_render_cors_config(
 async def lifespan(app:FastAPI):
     check_render_cors_config()
     pool.open()
-    with pool.connection() as conn:
-        conn.execute("""
-            create table if not exists chat_rate_limits (
-                id bigserial primary key,
-                user_id text not null,
-                created_at timestamptz not null default now()
-            );
-        """)
-        conn.execute("create index if not exists idx_chat_rate_limits_user_time on chat_rate_limits (user_id, created_at);")
+    run_migrations(pool)
     yield
     pool.close()
 

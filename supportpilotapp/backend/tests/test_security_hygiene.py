@@ -107,3 +107,34 @@ def test_only_env_example_files_exist_in_git_index():
         name = Path(line).name
         if name.startswith(".env") or line.endswith(".env"):
             assert name == ".env.example", f"Unexpected env file tracked in git: {line}"
+
+
+def test_migrations_have_unique_sequential_prefixes_and_no_inline_ddl():
+    for app_rel in ("cloudnotes/backend", "supportpilotapp/backend"):
+        mig_dir = REPO_ROOT / app_rel / "migrations"
+        files = sorted(mig_dir.glob("*.sql"), key=lambda p: p.name)
+        prefixes = [f.name.split("_", 1)[0] for f in files]
+        assert len(prefixes) == len(set(prefixes)), f"Duplicate migration prefix in {app_rel}: {prefixes}"
+
+        main_text = (REPO_ROOT / app_rel / "app" / "main.py").read_text(encoding="utf-8").lower()
+        assert "create table" not in main_text
+        assert "alter table" not in main_text
+
+
+def test_migration_runner_applies_pending_in_order_and_skips_applied(tmp_path):
+    from unittest.mock import MagicMock
+    from app.db.migrations import run_migrations
+
+    (tmp_path / "001_first.sql").write_text("select 1;", encoding="utf-8")
+    (tmp_path / "002_second.sql").write_text("select 2;", encoding="utf-8")
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [{"filename": "001_first.sql"}]
+    db_pool = MagicMock()
+    db_pool.connection.return_value.__enter__.return_value = conn
+
+    applied = run_migrations(db_pool, migrations_dir=tmp_path)
+    assert applied == ["002_second.sql"]
+    executed_sql = [c.args[0] for c in conn.execute.call_args_list]
+    assert "select 2;" in executed_sql
+    assert "select 1;" not in executed_sql

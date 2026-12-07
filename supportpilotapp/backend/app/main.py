@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from psycopg import OperationalError
+from app.db.migrations import run_migrations
 from app.db.pool import pool
 from app.api import (
     activity,
@@ -69,146 +70,7 @@ def check_render_cors_config(
 async def lifespan(app: FastAPI):
     check_render_cors_config()
     pool.open()
-    with pool.connection() as conn:
-        conn.execute("alter table staff_users add column if not exists reset_token_hash text;")
-        conn.execute("alter table staff_users add column if not exists reset_token_expires_at timestamptz;")
-        conn.execute("""
-            create table if not exists role_requests (
-                id serial primary key,
-                staff_user_id bigint not null references staff_users(id) on delete cascade,
-                requested_role text not null,
-                reason text,
-                status text not null default 'pending',
-                created_at timestamptz not null default now(),
-                decided_at timestamptz,
-                decided_by bigint references staff_users(id)
-            );
-        """)
-        conn.execute("""
-            create table if not exists approval_tokens (
-                id bigserial primary key,
-                approval_id bigint not null references approvals(id) on delete cascade,
-                approver_email text not null,
-                token_hash text not null unique,
-                created_at timestamptz not null default now(),
-                used_at timestamptz
-            );
-        """)
-        conn.execute("create index if not exists idx_approval_tokens_approval on approval_tokens(approval_id);")
-        conn.execute("alter table approvals drop constraint if exists approvals_status_check;")
-        conn.execute(
-            "alter table approvals add constraint approvals_status_check "
-            "check (status in ('pending', 'approved', 'rejected', 'expired', 'cancelled', 'failed', 'stale'));"
-        )
-        conn.execute("""
-            create table if not exists chat_requests (
-                user_id text not null,
-                request_id text not null,
-                ticket_id bigint references tickets(id) on delete set null,
-                reply_message_id bigint,
-                status text not null default 'in_progress',
-                created_at timestamptz not null default now(),
-                updated_at timestamptz not null default now(),
-                primary key (user_id, request_id)
-            );
-        """)
-        conn.execute("alter table stripe_events add column if not exists status text not null default 'pending';")
-        conn.execute("alter table stripe_events add column if not exists last_error text;")
-        conn.execute("alter table staff_users add column if not exists session_version int not null default 1;")
-        conn.execute("""
-            create table if not exists staff_sessions (
-                id bigserial primary key,
-                staff_user_id bigint not null references staff_users(id) on delete cascade,
-                refresh_token_hash text not null unique,
-                user_agent text,
-                ip_address text,
-                expires_at timestamptz not null,
-                revoked_at timestamptz,
-                created_at timestamptz not null default now()
-            );
-        """)
-        conn.execute("create index if not exists idx_staff_sessions_user on staff_sessions(staff_user_id, revoked_at);")
-        conn.execute("""
-            create table if not exists login_attempts (
-                id bigserial primary key,
-                rate_key text not null,
-                email text,
-                ip_address text,
-                success boolean not null default false,
-                created_at timestamptz not null default now()
-            );
-        """)
-        conn.execute("create index if not exists idx_login_attempts_key_time on login_attempts(rate_key, created_at desc);")
-        conn.execute("""
-            create table if not exists audit_logs (
-                id bigserial primary key,
-                actor_type text not null,
-                actor_id text,
-                actor_role text,
-                actor_email text,
-                action text not null,
-                target_type text,
-                target_id text,
-                ticket_id bigint,
-                status text not null default 'ok',
-                ip_address text,
-                request_id text,
-                details jsonb not null default '{}'::jsonb,
-                created_at timestamptz not null default now()
-            );
-        """)
-        conn.execute("create index if not exists idx_audit_logs_created on audit_logs(created_at desc);")
-        conn.execute("""
-            create table if not exists security_alerts (
-                id bigserial primary key,
-                kind text not null,
-                severity text not null default 'medium',
-                actor_ref text,
-                ticket_id bigint,
-                summary text not null,
-                details jsonb not null default '{}'::jsonb,
-                status text not null default 'open',
-                reviewed_by bigint references staff_users(id),
-                reviewed_at timestamptz,
-                resolution_note text,
-                created_at timestamptz not null default now()
-            );
-        """)
-        conn.execute("create index if not exists idx_security_alerts_status_time on security_alerts(status, created_at desc);")
-        conn.execute("alter table staff_users add column if not exists is_active boolean not null default true;")
-        conn.execute("""
-            create table if not exists staff_invitations (
-                id bigserial primary key,
-                email text not null,
-                role text not null check (role in ('agent', 'approver', 'admin', 'viewer')),
-                token_hash text not null unique,
-                invited_by bigint references staff_users(id) on delete set null,
-                expires_at timestamptz not null,
-                used_at timestamptz,
-                used_by bigint references staff_users(id) on delete set null,
-                revoked_at timestamptz,
-                created_at timestamptz not null default now()
-            );
-        """)
-        conn.execute("create index if not exists idx_staff_invitations_email on staff_invitations(lower(email), created_at desc);")
-        conn.execute("alter table email_outbox add column if not exists updated_at timestamptz not null default now();")
-        conn.execute("alter table settings add column if not exists llm_provider text not null default 'groq';")
-        conn.execute("alter table settings add column if not exists llm_model text;")
-        conn.execute("alter table settings add column if not exists llm_base_url text;")
-        conn.execute("update settings set daily_cap_cents = 50000, updated_at = now() where id = 1 and daily_cap_cents > 50000;")
-        conn.execute("update settings set auto_refund_limit_cents = 5000, updated_at = now() where id = 1 and auto_refund_limit_cents > 5000;")
-        conn.execute("alter table messages add column if not exists sender_name text;")
-        conn.execute("alter table messages add column if not exists sender_staff_id bigint references staff_users(id) on delete set null;")
-        conn.execute("""
-            create table if not exists password_reset_attempts (
-                id bigserial primary key,
-                email text not null,
-                ip_address text not null,
-                created_at timestamptz not null default now()
-            );
-        """)
-        conn.execute("create index if not exists idx_password_reset_attempts_email_time on password_reset_attempts (email, created_at desc);")
-        conn.execute("create index if not exists idx_password_reset_attempts_ip_time on password_reset_attempts (ip_address, created_at desc);")
+    run_migrations(pool)
     sched_task = start_background_scheduler(pool)
     yield
     stop_background_scheduler(sched_task)
