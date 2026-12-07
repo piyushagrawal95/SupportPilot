@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.core.config import settings as app_settings
 from app.core.security import get_current_staff, require_roles
 from app.api.auth import hash_password, validate_password_strength
+from app.api.users import remove_staff_member
 from app.db.pool import pool
 from app.services import audit, llm
 from app.services.understand import SYSTEM_PROMPT
@@ -318,8 +319,6 @@ def delete_team_member(
         raise HTTPException(status_code=400, detail="Cannot delete your own admin account")
 
     with pool.connection() as conn:
-        deleted = conn.execute("delete from staff_users where id = %s returning id, email", (user_id,)).fetchone()
-        if not deleted:
-            raise HTTPException(status_code=404, detail="Team member not found")
+        deleted = remove_staff_member(conn, user_id, current_user)
 
-    return {"ok": True, "deleted": dict(deleted)}
+    return {"ok": True, "deleted": deleted}

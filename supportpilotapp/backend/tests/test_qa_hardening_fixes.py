@@ -398,3 +398,35 @@ def test_qa013_duplicate_role_request_and_unauthorized_decide_blocked(mocker):
     )
     assert dec.status_code == 403
 
+
+def test_delete_staff_and_team_detaches_fk_references_and_audits(mocker):
+    headers = _admin_headers(mocker)
+    del_conn = MagicMock()
+    del_conn.execute.return_value.fetchone.return_value = {"id": 12, "email": "old.agent@cloudnotes.com", "role": "agent"}
+    del_pool = MagicMock()
+    del_pool.connection.return_value.__enter__.return_value = del_conn
+    mocker.patch("app.api.users.pool", del_pool)
+    mocker.patch("app.api.settings.pool", del_pool)
+    audit_mock = mocker.patch("app.api.users.audit.record_audit")
+
+    r1 = client.delete("/api/users/staff/12", headers=headers)
+    assert r1.status_code == 200
+    assert r1.json() == {"ok": True, "deleted": {"id": 12, "email": "old.agent@cloudnotes.com"}}
+
+    r2 = client.delete("/api/settings/team/12", headers=headers)
+    assert r2.status_code == 200
+    assert r2.json()["ok"] is True
+
+    all_sql = " ".join(c.args[0].lower() for c in del_conn.execute.call_args_list)
+    assert "assigned_agent_id = null" in all_sql
+    assert "update approvals set decided_by = null" in all_sql
+    assert "update role_requests set decided_by = null" in all_sql
+    assert "update security_alerts set reviewed_by = null" in all_sql
+    assert "update staff_invitations set invited_by = null" in all_sql
+    assert "update staff_invitations set used_by = null" in all_sql
+    assert audit_mock.call_count == 2
+
+    self_del = client.delete("/api/users/staff/8", headers=headers)
+    assert self_del.status_code == 400
+
+

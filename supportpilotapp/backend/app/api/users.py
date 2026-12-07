@@ -110,6 +110,46 @@ def update_staff_role(
 
     return {"ok": True, "staff": dict(updated)}
 
+def remove_staff_member(conn, user_id: int, current_user: dict) -> dict:
+    """Safely detach FK references, delete a staff user, and record an audit log entry."""
+    if user_id == current_user["id"]:
+        raise HTTPException(status_code=400, detail="Cannot delete your own admin account")
+
+    # Detach nullable foreign-key references so deleting historical/assigned staff never hits ForeignKeyViolation
+    conn.execute(
+        "update tickets set assigned_agent_id = null, "
+        "status = case when status = 'waiting_for_agent' then 'needs_human' else status end, "
+        "updated_at = now() where assigned_agent_id = %s",
+        (user_id,),
+    )
+    conn.execute("update approvals set decided_by = null where decided_by = %s", (user_id,))
+    conn.execute("update role_requests set decided_by = null where decided_by = %s", (user_id,))
+    conn.execute("update security_alerts set reviewed_by = null where reviewed_by = %s", (user_id,))
+    conn.execute("update staff_invitations set invited_by = null where invited_by = %s", (user_id,))
+    conn.execute("update staff_invitations set used_by = null where used_by = %s", (user_id,))
+
+    deleted = conn.execute(
+        "delete from staff_users where id = %s returning id, email, role",
+        (user_id,),
+    ).fetchone()
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Staff user not found")
+
+    audit.record_audit(
+        conn,
+        actor_type="staff",
+        actor_id=current_user["id"],
+        actor_role=current_user["role"],
+        actor_email=current_user["email"],
+        action="staff_deleted",
+        target_type="staff_user",
+        target_id=user_id,
+        status="ok",
+        details={"deleted_email": deleted["email"], "deleted_role": deleted.get("role")},
+    )
+    return {"id": deleted["id"], "email": deleted["email"]}
+
+
 @router.delete("/staff/{user_id}")
 def delete_staff_user(
     user_id: int,
@@ -119,26 +159,9 @@ def delete_staff_user(
         raise HTTPException(status_code=400, detail="Cannot delete your own admin account")
 
     with pool.connection() as conn:
-        deleted = conn.execute(
-            "delete from staff_users where id = %s returning id, email, role",
-            (user_id,),
-        ).fetchone()
-        if not deleted:
-            raise HTTPException(status_code=404, detail="Staff user not found")
-        audit.record_audit(
-            conn,
-            actor_type="staff",
-            actor_id=current_user["id"],
-            actor_role=current_user["role"],
-            actor_email=current_user["email"],
-            action="staff_deleted",
-            target_type="staff_user",
-            target_id=user_id,
-            status="ok",
-            details={"deleted_email": deleted["email"], "deleted_role": deleted.get("role")},
-        )
+        deleted = remove_staff_member(conn, user_id, current_user)
 
-    return {"ok": True, "deleted": {"id": deleted["id"], "email": deleted["email"]}}
+    return {"ok": True, "deleted": deleted}
 
 @router.post("/role-requests/{request_id}/decide")
 def decide_role_request(
