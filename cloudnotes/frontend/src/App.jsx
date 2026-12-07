@@ -172,6 +172,10 @@ export default function App() {
       headers: { Authorization: `Bearer ${activeSession.access_token}` },
     })
       .then(async (res) => {
+        if (res.status === 401) {
+          await supabase.auth.signOut().catch(() => {});
+          return null;
+        }
         if (res.ok) return res.json();
         throw new Error("Status unavailable");
       })

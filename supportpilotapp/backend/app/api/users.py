@@ -165,31 +165,108 @@ def delete_staff_user(
     return {"ok": True, "deleted": deleted}
 
 
-def _delete_supabase_auth_user(cloudnotes_user_id: str | None) -> bool:
+def _supabase_admin_headers(sb_key: str) -> dict[str, str]:
+    """Build headers for Supabase GoTrue Admin API supporting both sb_secret_* and legacy JWT keys."""
+    if sb_key.startswith("sb_secret_"):
+        return {"apikey": sb_key}
+    return {"Authorization": f"Bearer {sb_key}", "apikey": sb_key}
+
+
+def _delete_supabase_auth_user(cloudnotes_user_id: str | None, email: str | None = None) -> bool:
     """Revoke customer login in Supabase Auth via Admin API when configured. Returns True if revoked."""
     sb_url = (app_settings.supabase_url or "").strip().rstrip("/")
+    if sb_url.endswith("/auth/v1"):
+        sb_url = sb_url[:-8]
     sb_key = (app_settings.supabase_service_role_key or "").strip()
-    if not cloudnotes_user_id or not sb_url or not sb_key:
+    if (not cloudnotes_user_id and not email) or not sb_url or not sb_key:
         return False
 
-    try:
-        resp = httpx.delete(
-            f"{sb_url}/auth/v1/admin/users/{cloudnotes_user_id}",
-            headers={"Authorization": f"Bearer {sb_key}", "apikey": sb_key},
-            timeout=15.0,
-        )
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="Failed to revoke customer login in Supabase Auth. Please retry.",
-        ) from exc
+    headers = _supabase_admin_headers(sb_key)
+    deleted_any = False
 
-    if resp.status_code in (200, 204, 404):
+    if cloudnotes_user_id:
+        try:
+            resp = httpx.delete(
+                f"{sb_url}/auth/v1/admin/users/{cloudnotes_user_id}",
+                headers=headers,
+                timeout=15.0,
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Failed to revoke customer login in Supabase Auth. Please retry.",
+            ) from exc
+
+        if resp.status_code in (200, 204):
+            deleted_any = True
+        elif resp.status_code != 404:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Supabase Auth admin delete failed ({resp.status_code}). Customer record was kept.",
+            )
+
+    # Always verify Supabase Admin reachability when 404 occurred, and delete any matching email users
+    if email and not deleted_any:
+        try:
+            list_resp = httpx.get(
+                f"{sb_url}/auth/v1/admin/users",
+                params={"filter": email, "per_page": 200},
+                headers=headers,
+                timeout=15.0,
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Failed to query Supabase Auth admin endpoint. Please retry.",
+            ) from exc
+
+        if list_resp.status_code != 200:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Supabase Auth admin check failed ({list_resp.status_code}). Verify SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.",
+            )
+
+        users_list = (list_resp.json() or {}).get("users") or []
+        email_lower = email.strip().lower()
+        matched_ids = [
+            u["id"] for u in users_list
+            if isinstance(u, dict) and u.get("id") and (u.get("email") or "").strip().lower() == email_lower
+        ]
+        # Fallback if filtered query returned nothing (some GoTrue versions match substring on different fields)
+        if not matched_ids:
+            try:
+                all_resp = httpx.get(
+                    f"{sb_url}/auth/v1/admin/users",
+                    params={"page": 1, "per_page": 1000},
+                    headers=headers,
+                    timeout=15.0,
+                )
+                if all_resp.status_code == 200:
+                    all_users = (all_resp.json() or {}).get("users") or []
+                    matched_ids = [
+                        u["id"] for u in all_users
+                        if isinstance(u, dict) and u.get("id") and (u.get("email") or "").strip().lower() == email_lower
+                    ]
+            except httpx.HTTPError:
+                pass
+
+        for mid in matched_ids:
+            d_resp = httpx.delete(
+                f"{sb_url}/auth/v1/admin/users/{mid}",
+                headers=headers,
+                timeout=15.0,
+            )
+            if d_resp.status_code not in (200, 204, 404):
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Supabase Auth delete by email failed ({d_resp.status_code}).",
+                )
+            deleted_any = True
+
+        # Admin endpoint returned 200 and user wasn't found by UUID or email (already absent)
         return True
-    raise HTTPException(
-        status_code=502,
-        detail=f"Supabase Auth admin delete failed ({resp.status_code}). Customer record was kept.",
-    )
+
+    return deleted_any
 
 
 @router.delete("/customers/{customer_id}")
@@ -207,8 +284,9 @@ def delete_customer_user(
             raise HTTPException(status_code=404, detail="Customer user not found")
 
     uid = str(customer["cloudnotes_user_id"]) if customer.get("cloudnotes_user_id") else None
+    cust_email = customer.get("email")
     # Revoke Supabase Auth account outside DB connection & before local deletion so failures fail closed.
-    supabase_auth_deleted = _delete_supabase_auth_user(uid)
+    supabase_auth_deleted = _delete_supabase_auth_user(uid, cust_email)
 
     with pool.connection() as conn:
         conn.execute(
