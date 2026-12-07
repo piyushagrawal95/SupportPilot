@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.auth import current_user
-from app.billing import get_billing_summary
+from app.billing import get_billing_summary, invalidate_billing_cache
 from app.config import settings
 from app.db import pool
 
@@ -260,4 +260,5 @@ async def confirm_chat_action(body: ChatConfirmIn, user=Depends(current_user)):
             except Exception:
                 detail = "Action could not be completed"
             raise HTTPException(status_code=r.status_code, detail=detail)
+        invalidate_billing_cache(str(user["id"]))
         return r.json()

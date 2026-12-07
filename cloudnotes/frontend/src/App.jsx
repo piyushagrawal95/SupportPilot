@@ -160,7 +160,7 @@ export default function App() {
   }, []);
 
   // Fetch real subscription status from backend with cold-start retries
-  const refreshSubscription = async (activeSession = session) => {
+  const refreshSubscription = async (activeSession = session, forceRefresh = false) => {
     const reqId = ++subRequestRef.current;
     if (!activeSession) {
       setSubLoading(false);
@@ -178,9 +178,10 @@ export default function App() {
     setSubWakingUp(false);
     setSubError(null);
 
+    const statusUrl = forceRefresh ? `${API}/status?refresh=true` : `${API}/status`;
     const result = await fetchSubscriptionWithRetry({
       fetcher: () =>
-        fetchWithTimeout(`${API}/status`, {
+        fetchWithTimeout(statusUrl, {
           headers: { Authorization: `Bearer ${activeSession.access_token}` },
         }),
       onWakingUp: () => {
@@ -221,7 +222,8 @@ export default function App() {
   };
 
   useEffect(() => {
-    refreshSubscription(session);
+    const checkoutParam = new URLSearchParams(window.location.search).get("checkout");
+    refreshSubscription(session, checkoutParam === "success");
   }, [session]);
 
   const cancelEndDate =
@@ -2240,7 +2242,7 @@ export default function App() {
       )}
 
       {/* Floating Support Chat Widget in Corner */}
-      <ChatWidget session={session} onBillingChange={() => refreshSubscription(session)} />
+      <ChatWidget session={session} onBillingChange={() => refreshSubscription(session, true)} />
     </div>
   );
 }

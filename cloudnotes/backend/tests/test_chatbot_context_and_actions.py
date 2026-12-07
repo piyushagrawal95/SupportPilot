@@ -4,10 +4,12 @@ from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 
 from app.auth import current_user
+from app import billing
 from app.main import app
 
 
 def _with_user_override(user_dict: dict):
+    billing.invalidate_billing_cache()
     prev = app.dependency_overrides.get(current_user)
     async def _fake_user():
         return user_dict

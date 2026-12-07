@@ -16,6 +16,13 @@ app.dependency_overrides[current_user] = lambda: {"id": "11111111-1111-1111-1111
 client = TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def _clear_billing_cache():
+    billing.invalidate_billing_cache()
+    yield
+    billing.invalidate_billing_cache()
+
+
 def test_billing_status_returns_502_on_stripe_error(mocker):
     mock_conn = MagicMock()
     mock_conn.execute.return_value.fetchone.return_value = {"stripe_customer_id": "cus_123"}
@@ -186,3 +193,38 @@ async def test_current_user_falls_back_to_supabase_http_and_caches(mocker):
     # Second request hit short cache -> only 1 HTTP call total
     assert mock_client.get.call_count == 1
     cn_auth.clear_auth_caches()
+
+
+def test_billing_status_and_summary_cache_avoids_stripe_hammering_and_invalidates(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = {"stripe_customer_id": "cus_cache_1"}
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch.object(billing, "pool", mock_pool)
+
+    sub = MagicMock(status="active", cancel_at_period_end=False, current_period_end=1800000000)
+    sub_list = mocker.patch("stripe.Subscription.list", return_value=MagicMock(data=[sub]))
+    inv_list = mocker.patch("stripe.Invoice.list", return_value=MagicMock(data=[]))
+
+    # First /status + repeat /status + /billing/summary -> only 1 Subscription.list call!
+    assert client.get("/status").status_code == 200
+    assert client.get("/status").status_code == 200
+    assert client.get("/billing/summary").status_code == 200
+    assert sub_list.call_count == 1
+    assert inv_list.call_count == 1
+
+    # Repeat /billing/summary hits summary cache -> still 1 call each!
+    assert client.get("/billing/summary").status_code == 200
+    assert sub_list.call_count == 1
+    assert inv_list.call_count == 1
+
+    # ?refresh=true or internal invalidation endpoint busts cache
+    mocker.patch.object(billing.settings, "supportpilot_key", "internal-secret-test")
+    inv_res = client.post(
+        "/billing/cache/invalidate",
+        json={"user_id": "11111111-1111-1111-1111-111111111111"},
+        headers={"X-Internal-Key": "internal-secret-test"},
+    )
+    assert inv_res.status_code == 200
+    assert client.get("/status").status_code == 200
+    assert sub_list.call_count == 2
