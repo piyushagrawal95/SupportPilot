@@ -17,7 +17,7 @@ const QUICK_CATEGORIES = [
   { id: "human", label: "Talk to a Human", action: "request_human", prompt: "I want to speak to a human support agent" },
 ];
 
-// Backend ke ticket status -> customer ko dikhne wala label
+// Backend ticket status mapped to customer-facing badge label
 const STATUS_LABEL = {
   waiting_for_approval: "Waiting for approval",
   waiting_for_agent: "Connecting you to an agent",
@@ -34,11 +34,11 @@ async function readStream(res, onEvent) {
     if (done) break;
     buf += decoder.decode(value, { stream: true });
     const parts = buf.split("\n\n");
-    buf = parts.pop();                       // aakhri adhura hissa agle round ke liye
+    buf = parts.pop();                       // keep trailing incomplete chunk for the next read
     for (const part of parts) {
       const line = part.split("\n").find((l) => l.startsWith("data: "));
       if (!line) continue;
-      try { onEvent(JSON.parse(line.slice(6))); } catch { /* kharab event ignore */ }
+      try { onEvent(JSON.parse(line.slice(6))); } catch { /* ignore malformed SSE event */ }
     }
   }
 }
@@ -123,7 +123,7 @@ export default function ChatWidget({ session, onBillingChange }) {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages, open]);
 
-  // Login / refresh par active ticket & history restore karo (key prop handles reset on logout/user switch)
+  // Restore active ticket and history on login or refresh (key prop handles reset on logout/user switch)
   useEffect(() => {
     if (!session) return;
 
@@ -318,7 +318,7 @@ export default function ChatWidget({ session, onBillingChange }) {
   async function send(e, overrideText, retryRequestId = null) {
     if (e && e.preventDefault) e.preventDefault();
     const t = (overrideText || text).trim();
-    // State late update hota hai, isliye double-click / double-Enter ko ref se rokte hain
+    // State updates asynchronously, so guard against double-click / double-Enter with a ref
     if (!t || sendingRef.current || !session) return;
     sendingRef.current = true;
     setErrorRetry(null);
@@ -331,7 +331,7 @@ export default function ChatWidget({ session, onBillingChange }) {
     const patchBot = (fn) =>
       setMessages((m) => m.map((x) => (x.localId === localId ? { ...fn(x), localId } : x)));
 
-    // user ka message + bot ka khali "likh raha hai" message
+    // Append user message and pending bot placeholder bubble
     setMessages((m) => {
       const base = retryRequestId ? m.filter((x) => x.localId !== localId) : m;
       return [
@@ -374,8 +374,8 @@ export default function ChatWidget({ session, onBillingChange }) {
               m.flatMap((x) => {
                 if (x.localId !== localId) return [x];
                 if (!x.text) {
-                  // AI chup hai kyunki live agent chat sambhal raha hai.
-                  // Khali bubble ki jagah sach batao: message agent tak pahunch gaya.
+                  // AI stayed silent because a live agent is handling this chat;
+                  // confirm honestly that the message was delivered to the agent.
                   return [{ from: "system", text: "Message sent to our agent." }];
                 }
                 return [{
@@ -396,7 +396,7 @@ export default function ChatWidget({ session, onBillingChange }) {
             }
           }
         });
-        // Stream bina "done" ke khatam hua (network gaya): jhooth nahi, sach bolo
+        // Stream ended without a "done" event (connection dropped): report honestly
         patchBot((msg) =>
           msg.pending
             ? { ...msg, pending: false, note: null,

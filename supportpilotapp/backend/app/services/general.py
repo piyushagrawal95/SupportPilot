@@ -1,4 +1,4 @@
-"""Product aur account ke general sawalon ke jawab. Koi money action nahi, sirf FACTS + ACCOUNT_INFO."""
+"""Answers general product and account questions using PRODUCT_FACTS + verified ACCOUNT_INFO without moving money."""
 import re
 
 from app.services.llm import chat_completion

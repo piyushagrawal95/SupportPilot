@@ -13,7 +13,7 @@ router=APIRouter(prefix="/notes",tags=["notes"])
 
 FREE_NOTE_LIMIT=10
 
-# Pro hai ya nahi: Stripe se puchenge
+# Pro status cached briefly per user from Stripe
 _PRO_CACHE:dict[str,tuple[float,bool]]={}
 
 def is_pro(user_id:str) -> bool:
@@ -27,7 +27,7 @@ def is_pro(user_id:str) -> bool:
         try:
             pro = bool(stripe.Subscription.list(customer=row["stripe_customer_id"], status="active", limit=1).data)
         except (stripe.StripeError, Exception):
-            # Stripe API error / network failure hone par pichhli known value retain karo
+            # Retain the last known value on Stripe API or network failure
             pro = hit[1] if hit else False
     _PRO_CACHE[user_id] = (time.time() + 30, pro)
     return pro
@@ -67,7 +67,7 @@ def list_notes(q: str | None = None, user=Depends(current_user)):
 def create_note(body: NoteIn, user=Depends(current_user)):
     pro = is_pro(user["id"])
     with pool.connection() as conn:
-        # Ek hi user ke do request ek saath aaye to bhi limit paar na ho
+        # Serialize concurrent note creation per user to enforce the free-tier limit
         conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (user["id"],))
         n = conn.execute("select count(*) as n from notes where user_id=%s::uuid", (user["id"],)).fetchone()["n"]
         if not pro and n >= FREE_NOTE_LIMIT:

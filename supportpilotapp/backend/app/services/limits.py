@@ -1,4 +1,4 @@
-"""DB se settings aur customer ka record padh ke policy ke liye limits/CustomerHistory banata hai"""
+"""Loads settings and customer refund history from Postgres into policy Limits/CustomerHistory structs."""
 
 from app.domain.facts import CustomerHistory, Limits
 from app.services.actions import CAP_TZ
@@ -9,9 +9,8 @@ MAX_REFUNDS_PER_HOUR = 2           # a 3rd refund in an hour is not normal
 
 
 def build_limits(s: dict, auto_refunded_today_cents: int, use_case: str) -> Limits:
-    """settings ki row + aaj ka hisaab -> Limits.
-    Agar daily cap lag chuka hai (auto_refunds_paused), to cap 0 maante hain: koi bhi
-    paise wala auto refund DAILY_CAP me atak ke approval me jayega, jab tak admin wapas na chalaye."""
+    """Builds Limits from the settings row and today's auto-refund total.
+    When auto_refunds_paused is set, daily cap becomes 0 so money actions route to approval."""
     cap = 0 if s["auto_refunds_paused"] else s["daily_cap_cents"]
     return Limits(
         auto_refund_limit_cents=s["auto_refund_limit_cents"],
@@ -24,7 +23,7 @@ def build_limits(s: dict, auto_refunded_today_cents: int, use_case: str) -> Limi
 
 
 def load_limits(conn, use_case: str) -> Limits:
-    """use_case: 'duplicate_charge' | 'refund' | 'cancellation' | 'failed_payment' (settings.auto_mode ki keys)."""
+    """Loads policy limits for use_case: 'duplicate_charge' | 'refund' | 'cancellation' | 'failed_payment'."""
     s = conn.execute(
         "select ai_enabled, watching_mode, auto_refund_limit_cents, daily_cap_cents, "
         "auto_refunds_paused, auto_mode from settings where id=1").fetchone()
@@ -37,7 +36,7 @@ def load_limits(conn, use_case: str) -> Limits:
 
 
 def load_history(conn, stripe_customer_id: str) -> CustomerHistory:
-    """Kya is customer ko pichle 30 din me AI ne khud refund diya hai? (ek auto refund per 30 din)"""
+    """Returns whether the customer already received an autonomous AI refund in the last 30 days."""
     recent = conn.execute(
         "select 1 from actions where type='refund' and status='done' and executed_by='ai_auto' "
         "and stripe_customer_id=%s and completed_at > now() - interval '30 days' limit 1",
@@ -46,12 +45,10 @@ def load_history(conn, stripe_customer_id: str) -> CustomerHistory:
 
 
 def detect_unusual_activity(conn, stripe_customer_id: str, ticket_id: int | None = None) -> dict | None:
-    """Problem 8: Unusual activity detection (Bug 19 fix).
+    """Problem 8: Unusual activity detection.
 
-    Ye check SIRF tab chalna chahiye jab AI khud paisa hilane wala ho (orchestrator me wahin lagta hai).
-    Cancel at period end ya card link jaise no-money actions ko ye kabhi nahi rokta.
-    Checks velocity and rapid successive refund requests from same customer.
-    If suspicious velocity detected, returns reason to hold for human review."""
+    Run ONLY before autonomous money-moving actions; never blocks no-money actions like
+    cancel at period end or card update links. Checks velocity of money requests and recent refunds."""
     # (a) Many MONEY-related tickets in 24 hours. General questions, chit-chat and Stripe events
     #     (failed payment, dispute) do not count, and neither does the ticket being handled right now.
     #     Without this filter an honest customer who asked 4 product questions got blocked.

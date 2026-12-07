@@ -6,24 +6,24 @@ from app.domain.facts import ChargeFacts
 stripe.api_key = settings.stripe_secret_key
 
 class CustomerNotLinked(Exception):
-    """Is cloudnotes user ka Stripe customer abhi bana nahi h"""
+    """Raised when a CloudNotes user does not yet have a Stripe customer record."""
 
 def get_stripe_customer_id(conn,cloudnotes_user_id:str)->str:
-    """Login (JWT) se aayi user id se Stripe customer nikalta hai"""
+    """Looks up the Stripe customer ID from the verified CloudNotes user UUID."""
     row=conn.execute("select stripe_customer_id from customers where cloudnotes_user_id=%s::uuid",(cloudnotes_user_id,)).fetchone()
     if not row or not row["stripe_customer_id"]:
         raise CustomerNotLinked(cloudnotes_user_id)
     return row["stripe_customer_id"]
 
 def _plain(obj) -> dict:
-    """Stripe object ko plain dict banata hai (naye stripe versions m object dict nahi hota)"""
+    """Converts a Stripe API object to a plain dict across Stripe SDK versions."""
     return obj.to_dict() if hasattr(obj,"to_dict") else dict(obj)
 
 def _ts(unix:int) -> datetime:
     return datetime.fromtimestamp(unix,tz=timezone.utc)
 
 def find_period(charge:dict, invoices:list[dict]) -> tuple[datetime| None,datetime | None]:
-    """Charge kis billing period ki thi?Invoice ki line se period milta hai"""
+    """Resolves the billing period covered by a charge from matching invoice line items."""
     pi=charge.get("payment_intent")
     inv_id=charge.get("invoice")
     for inv in invoices:
@@ -110,13 +110,13 @@ def charge_to_facts(charge:dict,invoices:list[dict],subscriptions:list[dict]|Non
 
 
 def fetch_charge_facts(stripe_customer_id: str) -> list[ChargeFacts]:
-    """Stripe se is customer ke SUCCEEDED charges (naye pehle) laata hai.
-    Customer ke shabdon pe kuch nahi, sirf Stripe ka data."""
+    """Fetches SUCCEEDED charges (newest-first) directly from Stripe for this customer.
+    Never relies on customer-supplied claims."""
     charges = [_plain(c) for c in stripe.Charge.list(customer=stripe_customer_id, limit=100).data]
     invoices = _list_invoices(stripe_customer_id)
 
     good = [c for c in charges
-            # double check: charge sach me isi customer ka hai
+            # verify the charge belongs to this Stripe customer
             if c.get("status") == "succeeded" and c.get("paid", False) and c.get("customer") == stripe_customer_id]
 
     # Subscriptions are only needed when some charge could not be matched to an invoice period.

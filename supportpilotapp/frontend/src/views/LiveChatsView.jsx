@@ -44,7 +44,7 @@ export default function LiveChatsView({
   const [errorMsg, setErrorMsg] = useState(null);
   const messagesEndRef = useRef(null);
 
-  // Refresh / tab switch ke baad is agent ki khuli chats wapas lao
+  // Restore this agent's open live chats after refresh or tab switch
   const loadMyChats = async () => {
     if (parentMyChats !== undefined && onRefreshLive) {
       await onRefreshLive();
@@ -55,7 +55,7 @@ export default function LiveChatsView({
       setLocalMyChats(chats || []);
       return chats || [];
     } catch (err) {
-      console.error(err); // viewer/approver ko 403 aayega, ignore
+      console.error(err); // ignore 403 for viewer/approver roles
       return [];
     }
   };

@@ -9,19 +9,19 @@ PARTIAL_REFUND_WINDOW = timedelta(days=30)
 
 
 def _check_aware(now: datetime, charge: ChargeFacts) -> None:
-    """Safety check: dono datetime me timezone hona chahiye, warna turant error."""
+    """Safety check: both datetimes must be timezone-aware, otherwise fail fast."""
     if now.tzinfo is None or charge.created_at.tzinfo is None:
         raise ValueError("datetimes must be timezone-aware")
 
 
 def refundable_cents(charge: ChargeFacts) -> int:
-    """Kitna refund abhi baaki hai: original amount minus pehle ka refund. Kabhi negative nahi."""
+    """Remaining refundable balance: original amount minus previously refunded cents (never negative)."""
     return max(charge.amount_cents - charge.refunded_cents, 0)
 
 
 def unused_cents(charge: ChargeFacts, now: datetime) -> int:
-    """Partial refund ka hisaab: amount x bacha hua time / poora period.
-    Integer math hai aur neeche round hota hai, taaki float ki galti na aaye."""
+    """Prorated refund calculation: amount * remaining_time / full_period.
+    Uses integer division rounding down to avoid floating-point drift."""
     if charge.period_start is None or charge.period_end is None:
         return 0
     total = int((charge.period_end - charge.period_start).total_seconds())
@@ -34,9 +34,9 @@ def unused_cents(charge: ChargeFacts, now: datetime) -> int:
 
 
 def _switch_check(amount, rule, limits: Limits) -> Decision | None:
-    """Teen switches jo HAR automatic action pe lagte hain (paisa ho ya na ho):
-    kill switch, watching mode, aur is case type ka auto mode.
-    Koi fail ho to NEEDS_APPROVAL lautata hai, sab theek ho to None."""
+    """Three global/use-case switches checked on EVERY automatic action (with or without money):
+    kill switch, watching mode, and per-use-case auto mode.
+    Returns NEEDS_APPROVAL if any switch blocks automation, otherwise None."""
     checks = [
         (not limits.ai_enabled, "AI_SWITCHED_OFF", "AI is switched off"),
         (limits.watching_mode, "WATCHING_MODE", "Watching mode: AI only suggests"),
@@ -49,9 +49,8 @@ def _switch_check(amount, rule, limits: Limits) -> Decision | None:
 
 
 def _gate(amount, rule, reason, history: CustomerHistory, limits: Limits) -> Decision:
-    """Paisa jaane wale action ka gate. Pehle switches, phir $50 limit,
-    30-din me ek auto refund, aur daily cap. Ek bhi fail to NEEDS_APPROVAL,
-    sab pass hone par hi ALLOW."""
+    """Gate for money-moving actions: switches first, then $50 auto-refund limit,
+    1 auto refund per 30 days, and daily cap. Returns ALLOW only if all pass, else NEEDS_APPROVAL."""
     blocked = _switch_check(amount, rule, limits)
     if blocked:
         return blocked
@@ -67,8 +66,8 @@ def _gate(amount, rule, reason, history: CustomerHistory, limits: Limits) -> Dec
 
 
 def _gate_no_money(rule, reason, limits: Limits) -> Decision:
-    """Jis action me paisa nahi jaata (cancel at period end, card link):
-    sirf teen switches dekhta hai. Limit ya 30-din ka rule yahan nahi lagta."""
+    """No-money actions (cancel at period end, card update link) check only the three switches;
+    dollar limits and the 30-day customer limit do not apply."""
     return _switch_check(0, rule, limits) or Decision(Outcome.ALLOW, rule, reason, 0)
 
 
@@ -79,8 +78,7 @@ def decide_refund_request(
     now,
     requested_amount_cents: int | None = None,
 ) -> Decision:
-    """Customer ne refund maanga (use case 4). Charge kitna purana hai us hisaab se amount nikalta hai:
-    7 din tak full, 8 se 30 din tak unused hissa, uske baad BLOCK.
+    """Standard refund request (Use Case 4): <=7 days full refund, 8-30 days prorated unused portion, >30 days BLOCK.
     Explicit requested_amount_cents is always validated against original charge and remaining refundable balance."""
     _check_aware(now, charge)
     refundable = refundable_cents(charge)
@@ -118,8 +116,8 @@ def decide_refund_request(
 
 
 def decide_duplicate_refund(charge, history, limits, now) -> Decision:
-    """Duplicate charge (use case 1). 60 din ke andar full refund banta hai, uske baad BLOCK.
-    Duplicate asli hai ya nahi, ye yahan check nahi hota, wo Stripe se facts nikalte waqt hoga."""
+    """Duplicate charge (Use Case 1): full refund within 60 days, BLOCK afterwards.
+    Whether charges are true duplicates is established upstream from Stripe facts."""
     _check_aware(now, charge)
     refundable = refundable_cents(charge)
     if refundable == 0:
@@ -130,9 +128,9 @@ def decide_duplicate_refund(charge, history, limits, now) -> Decision:
 
 
 def decide_cancellation(charge, wants_immediate, history, limits, now) -> Decision:
-    """Cancel request (use case 2).
-    Default: plan period ke end tak chalta hai, koi refund nahi.
-    Turant cancel + partial refund sirf tab jab customer maange aur last payment 30 din ke andar ho."""
+    """Cancellation request (Use Case 2).
+    Default: cancel at billing period end with no refund.
+    Immediate cancel + prorated refund applies only when requested and within 30 days of the last payment."""
     _check_aware(now, charge)
     if not wants_immediate:
         return _gate_no_money("CANCEL_AT_PERIOD_END", "Plan ends at the end of the current billing period", limits)
@@ -157,14 +155,12 @@ def decide_cancellation(charge, wants_immediate, history, limits, now) -> Decisi
 
 
 def decide_failed_payment_link(limits) -> Decision:
-    """Payment fail hua (use case 3): customer ko card update karne ka link bhejna.
-    Paisa nahi jaata, to sirf switches dekhte hain."""
+    """Failed payment (Use Case 3): send the customer a card-update link (no money movement, switches only)."""
     return _gate_no_money("SEND_UPDATE_CARD_LINK", "Send the customer a secure link to update their card", limits)
 
 
 def decide_reactivation(limits: Limits) -> Decision:
-    """Scheduled cancellation hatana (cancel_at_period_end=False).
-    Paisa nahi jaata, to sirf switches dekhte hain."""
+    """Remove scheduled cancellation (cancel_at_period_end=False); no money movement, switches only."""
     return _gate_no_money(
         "REMOVE_SCHEDULED_CANCELLATION",
         "Remove the scheduled cancellation and keep the subscription active",
@@ -176,8 +172,7 @@ ALWAYS_HUMAN = {"dispute", "account_deletion", "payment_details_change"}
 
 
 def decide_always_human(kind: str) -> Decision:
-    """Dispute, account deletion aur payment details badalna: hamesha human, kabhi automatic nahi.
-    Koi aur kind aaye to ValueError, taaki galti chupke se na nikal jaaye."""
+    """Disputes, account deletion, and payment-details changes are always human-only, never automated."""
     if kind not in ALWAYS_HUMAN:
         raise ValueError(f"unknown kind: {kind}")
     return Decision(Outcome.HUMAN_ONLY, f"ALWAYS_HUMAN_{kind.upper()}", f"{kind} is always handled by a human, never automatically")

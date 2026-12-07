@@ -1,5 +1,5 @@
-"""Email bhejne wala. Provider settings se chunta hai (log | maileroo).
-Ek hi email dobara nahi jaata (dedupe_key), aur email fail ho to bhi caller ko exception nahi milta."""
+"""Outbox-backed email sender supporting configurable providers (log | maileroo).
+Deduplicates by dedupe_key and never raises exceptions to the caller on delivery failure."""
 import logging
 
 import httpx
@@ -14,11 +14,11 @@ STALE_SENDING_SECONDS = 120
 
 
 class EmailError(Exception):
-    """Provider ne email nahi bheji."""
+    """Raised when the email provider rejects or fails to send an email."""
 
 
 def _send_log(to_email: str, subject: str, text: str) -> None:
-    """Dev/test: asli email nahi, bas log me dikhata hai."""
+    """Dev/test provider: logs email details instead of sending."""
     log.info("EMAIL (not sent, log provider) to=%s subject=%s", to_email, subject)
 
 
@@ -89,8 +89,8 @@ def _deliver_claimed(pool, row_id: int, dedupe_key: str, to_email: str, subject:
 
 def send_once(pool, *, dedupe_key: str, to_email: str, subject: str, text: str,
               ticket_id: int | None = None) -> str:
-    """Returns: 'sent' | 'already_sent' | 'failed'. Kabhi exception nahi uchhalta.
-    Order: (1) row banao  (2) row ko 'sending' claim karo (ya stale 'sending' lease recover karo)  (3) bhejo  (4) result likho."""
+    """Returns 'sent' | 'already_sent' | 'failed'; never raises to the caller.
+    Order: (1) upsert outbox row  (2) claim 'sending' (or recover stale lease)  (3) deliver  (4) record result."""
     provider = settings.email_provider
     try:
         with pool.connection() as conn:

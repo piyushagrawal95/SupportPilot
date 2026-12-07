@@ -1,9 +1,8 @@
-"""Planner: customer ke message ka kya karna hai, ye decide karta hai.
+"""Planner: decides how to handle a customer message.
 
-Isme DB, Stripe, LLM kuch nahi hai. Input do, output lo. Isliye tests aasaan hain.
-- route(): message ko 4 raston me se ek par bhejta hai: handoff / ask / unsupported / handle
-- plan_refund(): refund wale case me kaunsa charge, aur policy ka faisla kya
-Paise ka asli faisla policy.py karta hai. Yahan sirf "kaunsa rule kis charge pe lagana hai" chunte hain.
+Pure logic (no DB, Stripe, or LLM calls) so it is easy to test deterministically:
+- route(): routes a parsed message to handoff / ask / unsupported / handle / answer
+- plan_refund(): selects the relevant Stripe charge and delegates the decision to policy.py
 """
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,10 +13,10 @@ from app.domain.facts import ChargeFacts, CustomerHistory, Limits
 from app.domain.policy import decide_cancellation, decide_duplicate_refund, decide_reactivation, decide_refund_request
 from app.services.understand import Understanding
 
-# Ek message me do cheezein hon to is order me pehli wali pehle hoti hai
+# When a message has multiple intents, handle them in this priority order
 PRIORITY = ["duplicate_charge", "refund_request", "reactivate_subscription", "cancel_subscription", "failed_payment_help"]
 
-# tickets.use_case column ke allowed values
+# Allowed values for tickets.use_case
 USE_CASE = {
     "duplicate_charge": "duplicate_charge",
     "refund_request": "refund",
@@ -26,7 +25,7 @@ USE_CASE = {
     "failed_payment_help": "failed_payment",
 }
 
-# Customer ko bolne ke liye naam ("send me another message about the ...")
+# Customer-facing intent label ("send me another message about the ...")
 LABEL = {
     "duplicate_charge": "duplicate charge",
     "refund_request": "refund",
@@ -44,14 +43,14 @@ class Route:
     kind: str                      # handoff | ask | unsupported | handle | answer
     intent: str | None = None
     use_case: str | None = None
-    reason: str = ""               # handoff ki wajah (staff ko ticket pe dikhegi)
-    question: str | None = None    # ask me customer se kya poochna hai
-    also: str | None = None        # doosri request ka naam, agar customer ne do maangi
+    reason: str = ""               # handoff reason (shown to staff on the ticket)
+    question: str | None = None    # clarifying question to ask the customer
+    also: str | None = None        # secondary request label when a message asks for two things
 
 
 def route(u: Understanding, prior_unclear: int) -> Route:
-    """AI ki samajh (flags) dekh ke raasta chunta hai. Hand-off ke rules policy ke hisaab se:
-    insaan maanga, bahut gussa, legal/bank ka zikr, LLM down, ya 2 koshish ke baad bhi samajh nahi aaya."""
+    """Chooses the routing outcome from parsed signals (human request, upset customer,
+    legal/bank mention, LLM outage, or unclear after two attempts)."""
     if getattr(u, "llm_unavailable", False):
         return Route("handoff", reason="AI service temporarily unavailable")
     if u.asks_for_human:
@@ -69,7 +68,7 @@ def route(u: Understanding, prior_unclear: int) -> Route:
 
     known = [i for i in PRIORITY if i in u.intents]
     if not known:
-        # Pehli baar samajh nahi aaya -> sawal poocho. Doosri baar bhi nahi -> insaan ko do.
+        # First unclear attempt -> ask a clarifying question; second unclear attempt -> hand off to human.
         if prior_unclear >= 1:
             return Route("handoff", reason="AI could not work out the request after two tries")
         return Route("ask", question=u.question_for_customer)
@@ -91,8 +90,7 @@ class Plan:
 def plan_refund(intent: str, charges: list[ChargeFacts], history: CustomerHistory,
                 limits: Limits, now: datetime, wants_immediate: bool = False,
                 target_period: str = "latest", requested_amount_cents: int | None = None) -> Plan:
-    """Stripe ke facts se kaunsa charge chunna hai, phir policy.py se faisla.
-    charges naye-se-purane order me aate hain (stripe_facts.fetch_charge_facts)."""
+    """Selects the applicable Stripe charge (newest-first from fetch_charge_facts) and applies policy.py."""
     if intent == "reactivate_subscription":
         return Plan("decide", None, decide_reactivation(limits))
 
@@ -103,14 +101,14 @@ def plan_refund(intent: str, charges: list[ChargeFacts], history: CustomerHistor
         dups = find_duplicates(charges)
         if not dups:
             return Plan("no_duplicate")
-        charge = dups[0]                      # sabse purana duplicate pehle
+        charge = dups[0]                      # oldest duplicate first
         return Plan("decide", charge, decide_duplicate_refund(charge, history, limits, now), extra_duplicates=max(0, len(dups) - 1))
 
     if intent == "refund_request":
         if target_period == "previous" and len(charges) > 1:
-            charge = charges[1]               # pichle mahine / previous payment
+            charge = charges[1]               # previous month / prior charge
         else:
-            charge = charges[0]               # sabse naya payment
+            charge = charges[0]               # latest charge
         return Plan(
             "decide",
             charge,

@@ -13,7 +13,7 @@ export function useIdleLogout(enabled, onLogout, idleMs = 60 * 60 * 1000) {
     let lastWrite = 0;
     const touch = () => {
       const now = Date.now();
-      if (now - lastWrite < 5000) return; // har 5 sec me ek hi baar likho
+      if (now - lastWrite < 5000) return; // throttle writes to once every 5s
       lastWrite = now;
       localStorage.setItem(KEY, String(now));
     };
@@ -22,12 +22,12 @@ export function useIdleLogout(enabled, onLogout, idleMs = 60 * 60 * 1000) {
       const last = Number(localStorage.getItem(KEY));
       if (last && Date.now() - last >= idleMs) {
         localStorage.removeItem(KEY);
-        sessionStorage.setItem("idle_logout", "1"); // login page pe message dikhane ke liye
+        sessionStorage.setItem("idle_logout", "1"); // show idle-logout notice on login page
         logoutRef.current();
       }
     };
 
-    check();                                   // page khulte hi: purana session expire to nahi?
+    check();                                   // on mount: check whether prior session expired
     if (!localStorage.getItem(KEY)) touch();   // fresh login
 
     EVENTS.forEach((e) => window.addEventListener(e, touch, { passive: true }));

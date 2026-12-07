@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 
 def assert_stripe_test_key(key: str) -> None:
-    """Brief ka rule: Stripe sirf test mode me. Live/galat key pe app start hi nahi hogi."""
+    """Brief rule: Stripe TEST keys only; refuse startup on live or invalid keys."""
     if not key.startswith(("sk_test_", "rk_test_")):
         raise RuntimeError(
             "STRIPE_SECRET_KEY must be a Stripe TEST key (sk_test_... or rk_test_...). "

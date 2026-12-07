@@ -10,6 +10,6 @@ class Outcome(str,Enum):
 @dataclass(frozen=True)
 class Decision:
     outcome:Outcome
-    rule:str        #kaunsa rule lagega, jaise "REFUND_WINDOW_7_DAYS"
-    reason:str      #reason, customer ya staff ko dikhane ke liye
-    amount_cents:int = 0 #kitna refund allowed/suggested hai
+    rule:str        # Policy rule identifier, e.g. "REFUND_WINDOW_7_DAYS"
+    reason:str      # Human-readable explanation shown to staff or customers
+    amount_cents:int = 0 # Refund amount allowed or suggested by policy

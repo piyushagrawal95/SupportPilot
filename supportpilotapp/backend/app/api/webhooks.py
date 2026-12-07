@@ -15,7 +15,7 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
 
 def _jsonb(obj):
-    """UUID aur datetime jaisi cheezein text banake JSON m save krta hai"""
+    """Serializes UUIDs, datetimes, and similar values as strings inside Jsonb payloads."""
     return Jsonb(obj, dumps=lambda o: json.dumps(o, default=str))
 
 
@@ -95,7 +95,7 @@ def _stale_pending_refund_approvals(conn, charge_id: str | None, reason: str, ev
 
 
 def handle_event(conn, event, pending_emails: list[dict] | None = None) -> int | None:
-    """Event ke hisab se ticket banayenge aur automatic actions execute karenge."""
+    """Creates/updates tickets and executes automated actions according to the Stripe event."""
     etype = event["type"]
     obj = event["data"]["object"]
 
@@ -442,7 +442,7 @@ def _record_webhook_error(event_id: str, event_type: str, payload: bytes, err: s
 
 
 def process_event(event, payload: bytes) -> str:
-    # Ek hi transaction DB work ke liye; emails transaction commit ke baad (connection pool deadlock se bachav)
+    # Single transaction for DB work; send queued emails after commit to avoid pool deadlocks
     pending_emails: list[dict] = []
     try:
         with pool.connection() as conn:
@@ -496,7 +496,7 @@ async def stripe_webhook(request: Request):
 
     event = json.loads(payload)
 
-    # Error aaya to 500 jaayega, Stripe baad me dobara bhejega
+    # Return 500 on processing errors so Stripe retries delivery later
     try:
         result = await run_in_threadpool(process_event, event, payload)
     except Exception as exc:

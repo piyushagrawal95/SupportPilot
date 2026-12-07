@@ -65,7 +65,7 @@ def extract_requested_amount_cents(text: str | None) -> int | None:
 
 
 class Understanding(BaseModel):
-    """LLM ka output. Isme amount/charge id/ email jaisa kuch nahi hota"""
+    """Structured LLM classification output; never contains amounts, charge IDs, or emails."""
     intents: list[Intent] = Field(default_factory=list, max_length=2)
     wants_immediate_cancel: bool = False
     confirmed_reactivation: bool = False
@@ -74,7 +74,7 @@ class Understanding(BaseModel):
     very_upset: bool = False
     mentions_legal_or_bank: bool = False
     asks_about_other_account: bool = False
-    question_for_customer: str | None = None   # details kam hon to ye sawal poocho
+    question_for_customer: str | None = None   # clarifying question when details are missing
     llm_unavailable: bool = False
     requested_amount_cents: int | None = None
 
@@ -168,8 +168,8 @@ def _parse(raw: str) -> Understanding:
 
 
 def understand(history: list[dict], new_message: str, raise_on_error: bool = False) -> Understanding:
-    """history = pichle messages [{'sender': 'customer'|'ai'|'agent', 'content': '...'}].
-    Context chhota rakhne ke liye sirf aakhri 6 messages jaate hain."""
+    """history = recent messages [{'sender': 'customer'|'ai'|'agent', 'content': '...'}].
+    Only the last 6 messages are sent to keep prompt context bounded."""
     recent = history[-6:]
     convo = "\n".join(
         f"{_sanitize_for_tags(str(m.get('sender', 'customer')))}: {_sanitize_for_tags(str(m.get('content', ''))[:500])}"

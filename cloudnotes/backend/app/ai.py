@@ -87,9 +87,9 @@ def _extract_json(raw:str) -> dict | None:
     return None
 
 def tidy_markdown(body: str) -> str:
-    """LLM ki formatting ki choti galtiyan code se theek karta hai, taaki note hamesha saaf dikhe."""
+    """Fixes minor LLM formatting quirks in code so notes always render cleanly."""
     t = body.replace("\r\n", "\n").strip()
-    if "\\n" in t and "\n" not in t:            # model ne \\n double-escape kar diya
+    if "\\n" in t and "\n" not in t:            # model double-escaped \\n newlines
         t = t.replace("\\n", "\n")
     out: list[str] = []
     prev = "blank"
@@ -114,7 +114,7 @@ def tidy_markdown(body: str) -> str:
             if out and out[-1] == "":
                 continue
         elif prev != "blank" and (kind != prev or kind == "heading"):
-            out.append("")                              # alag-alag block ke beech blank line
+            out.append("")                              # blank line between distinct blocks
         out.append(line if kind != "blank" else "")
         prev = kind
     return "\n".join(out).strip() + "\n"
@@ -142,7 +142,7 @@ async def generate_note_from_ai(prompt: str, style: str = "notes") -> dict:
 
     data=_extract_json(raw)
     if data is None:
-        #JSON toot gaya
+        # Fallback if JSON parsing fails
         raw=await call_groq([
             {"role": "system", "content": "You are an expert note writer. Return ONLY clean markdown, no JSON.\n\n" + FORMAT_RULES + f"\n\nStyle directive: {style_guide}"},
             {"role": "user", "content": f"Write a complete note about:\n\n{prompt}"},

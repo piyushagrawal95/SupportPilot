@@ -16,7 +16,7 @@ export function useIdleLogout(enabled, onLogout, idleMs = 60 * 60 * 1000) {
     let lastWrite = 0;
     const touch = () => {
       const now = Date.now();
-      if (now - lastWrite < 5000) return; // har 5 sec me ek hi baar likho
+      if (now - lastWrite < 5000) return; // throttle writes to once every 5s
       lastWrite = now;
       localStorage.setItem(KEY, String(now));
     };

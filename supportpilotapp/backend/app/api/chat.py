@@ -13,12 +13,12 @@ from app.services import orchestrator
 
 router = APIRouter(prefix="/chat", tags=["chat"], dependencies=[Depends(require_internal_key)])
 
-TERMINAL = ("resolved_by_ai", "closed")      # in tickets pe baat khatam, nayi baat = naya ticket
-WORD_DELAY = 0.03        # seconds, sirf dikhane ke liye. Tests isko 0 kar dete hain.
+TERMINAL = ("resolved_by_ai", "closed")      # closed tickets are finished; new messages open a fresh ticket
+WORD_DELAY = 0.03        # seconds, purely for streaming effect; tests override to 0
 
 
 class ChatIn(BaseModel):
-    user_id: UUID          # CloudNotes backend ne login token se nikala hua
+    user_id: UUID          # Extracted from verified login token by CloudNotes backend
     user_email: str | None = None
     message: str = Field(min_length=1, max_length=2000)
     ticket_id: int | None = None
@@ -27,7 +27,7 @@ class ChatIn(BaseModel):
 
 def _find_or_create_ticket(conn, user_id: str, ticket_id: int | None):
     if ticket_id is not None:
-        # Ticket isi customer ki honi chahiye, warna "nahi mila" (dusre ka ticket kabhi nahi dikhta)
+        # Ticket must belong to this customer; otherwise return 404 (never expose another customer's ticket)
         t = conn.execute(
             "select id, status, customer_id, stripe_customer_id, (updated_at > now() - interval '10 minutes') as recent "
             "from tickets where id=%s and customer_ref=%s",
@@ -44,14 +44,14 @@ def _find_or_create_ticket(conn, user_id: str, ticket_id: int | None):
                     (user_id, user_id, t["id"]),
                 )
             return t
-        # Abhi-abhi AI ne resolve kiya tha (10 min ke andar): wahi conversation, wahi ticket
+        # Recently resolved by AI (within 10 minutes): reuse the same ticket
         if t["status"] == "resolved_by_ai" and t["recent"]:
             conn.execute("update tickets set status='open', updated_at=now() where id=%s", (t["id"],))
             conn.execute(
                 "insert into ticket_events (ticket_id, kind, actor) values (%s, 'ticket_reopened', 'system')",
                 (t["id"],))
             return {"id": t["id"], "status": "open"}
-        # Purana ya closed ticket: neeche naya ticket banega
+        # Older or closed ticket: create a new ticket below
 
     cust = conn.execute("select id, stripe_customer_id from customers where cloudnotes_user_id=%s::uuid",
                         (user_id,)).fetchone()
@@ -69,7 +69,7 @@ def _sse(event: dict) -> str:
 
 
 def _words(text: str) -> list[str]:
-    """Text ko words me todta hai, space saath rakhta hai. ''.join(_words(t)) == t hamesha."""
+    """Splits text into word+trailing-space chunks so ''.join(_words(t)) == t always holds."""
     return re.findall(r"\S+\s*", text)
 
 
@@ -166,7 +166,7 @@ def send_message(body: ChatIn):
             for event in orchestrator.run(ticket["id"], session_email=body.user_email):
                 if event["type"] == "reply":
                     reply_msg_id = event.get("message_id")
-                    # Reply DB me pehle hi likha ja chuka hai (orchestrator._end). Ye sirf dikhane ka effect hai.
+                    # Reply is already committed to DB (orchestrator._end); stream tokens purely for UI typing effect.
                     for w in _words(event["text"]):
                         yield _sse({"type": "token", "text": w})
                         time.sleep(WORD_DELAY)

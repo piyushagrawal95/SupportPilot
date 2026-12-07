@@ -91,7 +91,7 @@ def _check_rate_limit(user_id: str) -> None:
 async def send_message(body: ChatIn, user=Depends(current_user)):
     _check_rate_limit(str(user["id"]))
 
-    # user_id aur user_email sirf login token se aaye hain, body se kabhi nahi
+    # user_id and user_email come strictly from the verified login token, never request body
     # Stable request_id ensures retries to SupportPilot never create duplicate tickets/messages
     req_id = body.request_id or str(uuid.uuid4())
     payload = {
@@ -126,7 +126,7 @@ async def send_message(body: ChatIn, user=Depends(current_user)):
             continue
         break
 
-    # Stream shuru hone se pehle ke errors normal HTTP error ban ke jaate hain
+    # Pre-stream errors are returned as standard HTTP error responses
     if r is None or r.status_code != 200:
         status_code = r.status_code if r is not None else 502
         err_preview = ""
@@ -157,7 +157,7 @@ async def send_message(body: ChatIn, user=Depends(current_user)):
             async for chunk in r.aiter_raw():
                 yield chunk
         except httpx.HTTPError:
-            # Beech me connection toota: sach bolo, "ho gaya" mat bolo
+            # Connection dropped mid-stream: report honestly, never claim success
             yield _sse({"type": "token", "text": "I lost the connection while answering. "
                         "Your message is saved, please check back or send it again."})
             yield _sse({"type": "done", "ticket_status": "open"})

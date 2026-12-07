@@ -1,9 +1,9 @@
-"""Customer ko dikhne wale saare messages"""
+"""Customer-facing reply builders"""
 from datetime import datetime, timezone
 
 
 def money(cents: int) -> str:
-    """2000 -> '$20.00'. Integer cents ko dollars me badalta hai (float math nahi)."""
+    """Formats integer cents as dollars (e.g. 2000 -> '$20.00') without floating-point math."""
     return f"${cents // 100}.{cents % 100:02d}"
 
 
@@ -15,7 +15,7 @@ def format_utc_date(ts: int | None) -> str | None:
     return f"{dt.day} {dt.strftime('%b %Y')}"
 
 
-# ---Kaam ho gya (sirf Stripe confirm ke baad use hoga)
+# --- Action confirmed by Stripe (used only after Stripe verification) ---
 def refund_done(amount_cents:int,is_duplicate:bool):
     if is_duplicate:
         return (f"We found a duplicate charge of {money(amount_cents)}   and have refunded it. It will reach your card in a few days")
@@ -241,7 +241,7 @@ def declined(rule: str, ticket_id: int, detail: str | None = None) -> str:
     return (f"I'm sorry, I can't refund this. {why} "
             f"Your ticket number is #{ticket_id} if you'd like a person to take another look.")
 
-#Stripe m kuch mila hi nahi
+# No matching records found in Stripe
 def no_duplicate_found() -> str:
     return ("I checked your payments and I can't see a duplicate charge on your account. "
             "If you can tell me the date and amount you're looking at, I'll check again.")
@@ -255,7 +255,7 @@ def not_linked() -> str:
     return ("I can't find a billing account for you yet. "
             "Once you've subscribed, I'll be able to look at your payments.")
 
-# ---------- Hand-off aur jo abhi automatic nahi ----------
+# ---------- Hand-off and non-automated flows ----------
 
 def handoff(ticket_id: int) -> str:
     return ("I'm passing this to our team so a person can help you. "
@@ -287,7 +287,7 @@ def ask_question(question:str|None, customer_text:str="")->str:
 
 
 def held(ticket_status: str, ticket_id: int) -> str:
-    """Ticket pehle se kisi insaan ke paas hai. Dobara process nahi karte, bas sach status batate hain."""
+    """Ticket is already held by staff; report honest status without re-running automation."""
     text = {
         "waiting_for_approval": "Your request is still waiting for approval from our team.",
         "waiting_for_agent": "We're connecting you to a person from our team.",
@@ -307,6 +307,6 @@ def action_failed(ticket_id: int) -> str:
 
 
 def also_mentioned(intent_label: str) -> str:
-    """Customer ne ek message me do cheezein maangi. Ek ho gayi, doosri ke liye honest line."""
+    """Follow-up note when a message requested two actions and the secondary action remains."""
     return (f" Once this is done, send me another message about the {intent_label} "
             "and I'll look at it next.")
