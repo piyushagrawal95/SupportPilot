@@ -109,3 +109,9 @@ Set these exact production environment variables on Render (if `FRONTEND_URL` re
   - `FRONTEND_URL=https://supportpilotai.vercel.app`
   - `CLOUDNOTES_FRONTEND_URL=https://cloudnotesai.vercel.app`
   - `CORS_ORIGINS=https://supportpilotai.vercel.app,https://cloudnotesai.vercel.app`
+
+### Render Cold-Start Keep-Alive (`/health`)
+Render free-tier web services sleep after 15 minutes of inactivity. Configure an external monitor (e.g., UptimeRobot or a 10-minute cron ping) to hit `GET /health` on both backends:
+- `https://<your-cloudnotes-backend>.onrender.com/health` → returns `{"ok": true}`
+- `https://<your-supportpilot-backend>.onrender.com/health` → returns `{"status": "ok", "service": "SupportPilot AI"}`
+- Both `/health` endpoints are strictly in-memory and **do not query the database** (use `/health/db` on SupportPilot only when checking Postgres connectivity manually).

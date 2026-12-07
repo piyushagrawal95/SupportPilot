@@ -138,3 +138,18 @@ def test_migration_runner_applies_pending_in_order_and_skips_applied(tmp_path):
     executed_sql = [c.args[0] for c in conn.execute.call_args_list]
     assert "select 2;" in executed_sql
     assert "select 1;" not in executed_sql
+
+
+def test_supportpilot_health_does_not_touch_db(mocker):
+    from unittest.mock import MagicMock
+    from fastapi.testclient import TestClient
+    from app import main as sp_main
+
+    bad_pool = MagicMock()
+    bad_pool.connection.side_effect = AssertionError("/health must not touch DB")
+    mocker.patch.object(sp_main, "pool", bad_pool)
+
+    res = TestClient(sp_main.app).get("/health")
+    assert res.status_code == 200
+    assert res.json()["status"] == "ok"
+    assert bad_pool.connection.call_count == 0

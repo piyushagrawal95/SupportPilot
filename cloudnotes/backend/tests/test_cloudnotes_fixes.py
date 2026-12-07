@@ -228,3 +228,16 @@ def test_billing_status_and_summary_cache_avoids_stripe_hammering_and_invalidate
     assert inv_res.status_code == 200
     assert client.get("/status").status_code == 200
     assert sub_list.call_count == 2
+
+
+def test_health_endpoint_does_not_touch_db(mocker):
+    from app import main as cn_main
+
+    bad_pool = MagicMock()
+    bad_pool.connection.side_effect = AssertionError("/health must not touch DB")
+    mocker.patch.object(cn_main, "pool", bad_pool)
+
+    res = client.get("/health")
+    assert res.status_code == 200
+    assert res.json() == {"ok": True}
+    assert bad_pool.connection.call_count == 0
