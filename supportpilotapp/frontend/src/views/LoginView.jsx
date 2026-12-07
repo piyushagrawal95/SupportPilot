@@ -86,39 +86,37 @@ export default function LoginView() {
 
         {/* Auth Card */}
         <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm">
-          {Boolean(initialInvite) && (
-            <div className="flex bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] mb-5 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("signin");
-                  setError(null);
-                }}
-                className={`flex-1 py-2 rounded-lg transition text-center ${
-                  mode === "signin"
-                    ? "bg-white text-[#635BFF] shadow-xs border border-[#E2E8F0]"
-                    : "text-[#64748B] hover:text-[#111827]"
-                }`}
-              >
-                Staff Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("signup");
-                  setError(null);
-                }}
-                className={`flex-1 py-2 rounded-lg transition text-center flex items-center justify-center gap-1.5 ${
-                  mode === "signup"
-                    ? "bg-white text-[#635BFF] shadow-xs border border-[#E2E8F0]"
-                    : "text-[#64748B] hover:text-[#111827]"
-                }`}
-              >
-                <Shield className="h-3.5 w-3.5" />
-                <span>Staff Sign Up</span>
-              </button>
-            </div>
-          )}
+          <div className="flex bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] mb-5 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setMode("signin");
+                setError(null);
+              }}
+              className={`flex-1 py-2 rounded-lg transition text-center ${
+                mode === "signin"
+                  ? "bg-white text-[#635BFF] shadow-xs border border-[#E2E8F0]"
+                  : "text-[#64748B] hover:text-[#111827]"
+              }`}
+            >
+              Staff Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("signup");
+                setError(null);
+              }}
+              className={`flex-1 py-2 rounded-lg transition text-center flex items-center justify-center gap-1.5 ${
+                mode === "signup"
+                  ? "bg-white text-[#635BFF] shadow-xs border border-[#E2E8F0]"
+                  : "text-[#64748B] hover:text-[#111827]"
+              }`}
+            >
+              <Shield className="h-3.5 w-3.5" />
+              <span>Staff Sign Up</span>
+            </button>
+          </div>
 
           <div className="mb-4">
             <h2 className="text-base font-semibold text-[#111827]">
