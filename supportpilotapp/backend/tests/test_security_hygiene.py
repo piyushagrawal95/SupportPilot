@@ -98,3 +98,12 @@ def test_frontend_gitignores_ignore_env_files():
         assert ".env" in content
         assert ".env.*" in content
         assert "!.env.example" in content
+
+
+def test_only_env_example_files_exist_in_git_index():
+    import subprocess
+    res = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+    for line in res.stdout.splitlines():
+        name = Path(line).name
+        if name.startswith(".env") or line.endswith(".env"):
+            assert name == ".env.example", f"Unexpected env file tracked in git: {line}"

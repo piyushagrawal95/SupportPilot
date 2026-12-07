@@ -81,3 +81,21 @@ python -m pytest tests/test_30_scenarios.py -v
 All 33 scenarios pass with 100% accuracy in < 0.6 seconds!
 
 Alternatively, log into SupportPilot at `http://localhost:5174` and click **"Test Suite"** in the sidebar to run the tests live in the UI!
+
+---
+
+## 🔐 Key Rotation Checklist & Environment Notes
+
+### Key Rotation Checklist
+If a `.env` file, archive, or secret is ever exposed, rotate every credential below immediately and update Render / Vercel environment variables:
+1. **Stripe Secret Key (`STRIPE_SECRET_KEY`)**: Roll the test secret/restricted key (`sk_test_...` / `rk_test_...`) in Stripe Dashboard → Developers → API keys. Update both `cloudnotes/backend` and `supportpilotapp/backend`.
+2. **Stripe Webhook Secret (`STRIPE_WEBHOOK_SECRET`)**: Roll the webhook signing secret (`whsec_...`) in Stripe Dashboard → Developers → Webhooks → Signing secret, and update `supportpilotapp/backend`.
+3. **Database Password (`DATABASE_URL`)**: Reset the Postgres/Supabase database password and update `DATABASE_URL` in both `cloudnotes/backend` and `supportpilotapp/backend`.
+4. **LLM API Keys (`LLM_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `FALLBACK_LLM_API_KEY`)**: Revoke and reissue the Groq key (`gsk_...`) and any configured fallback keys in `supportpilotapp/backend`.
+5. **Internal Service Key (`INTERNAL_API_KEY` / `SUPPORTPILOT_KEY`)**: Generate a fresh high-entropy secret (`python -c "import secrets; print(secrets.token_urlsafe(32))"`) and update `SUPPORTPILOT_KEY` in `cloudnotes/backend` and `INTERNAL_API_KEY` in `supportpilotapp/backend` together.
+6. **Staff Auth Signing Secret (`JWT_SECRET`)**: Generate a fresh 32+ byte secret and update `supportpilotapp/backend` (invalidates all active staff sessions immediately).
+7. **Supabase Service Role Key (`SUPABASE_SERVICE_ROLE_KEY`)**: Rotate in Supabase Project Settings → API and update `cloudnotes/backend` and `supportpilotapp/backend`.
+
+### Frontend Environment Variables (Vite Build-Time Baking)
+- Keep only `.env.example` tracked in git (`.env`, `.env.*` are git-ignored).
+- Vite bakes `VITE_*` variables into the compiled JavaScript bundle **at build time**, not at runtime. Changing `VITE_API_URL` or any `VITE_*` variable in Vercel requires **triggering a fresh Redeploy** (with build cache cleared if needed) for changes to take effect.
