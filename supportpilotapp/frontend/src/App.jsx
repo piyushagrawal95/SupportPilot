@@ -115,6 +115,8 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [performanceData, setPerformanceData] = useState(null);
+  const [overviewRange, setOverviewRange] = useState("today");
+  const overviewRangeRef = useRef("today");
   const notifiedHandoffIdsRef = useRef(new Set());
   const notifiedApprovalIdsRef = useRef(new Set());
   const prevMaxTicketIdRef = useRef(0);
@@ -128,6 +130,10 @@ export default function App() {
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  useEffect(() => {
+    overviewRangeRef.current = overviewRange;
+  }, [overviewRange]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -164,12 +170,13 @@ export default function App() {
     setUnreadLiveChatIds((prev) => prev.filter((id) => id !== ticketId));
   };
 
-  const fetchGlobalTelemetry = async () => {
+  const fetchGlobalTelemetry = async (rangeOverride) => {
     if (!user) return;
     try {
       const canHandleLive = user.role === "agent" || user.role === "admin";
+      const rKey = rangeOverride || overviewRangeRef.current || "today";
       const [ov, lq, ap, mc, perf] = await Promise.all([
-        api.getOverview().catch(() => null),
+        api.getOverview(rKey).catch(() => null),
         api.getLiveQueue().catch(() => []),
         api.getApprovals("pending").catch(() => []),
         canHandleLive ? api.getMyLiveChats().catch(() => null) : Promise.resolve(null),
@@ -437,7 +444,13 @@ export default function App() {
             <OverviewView
               overview={overview}
               performance={performanceData}
-              onRefreshOverview={fetchGlobalTelemetry}
+              overviewRange={overviewRange}
+              onChangeOverviewRange={(nextRange) => {
+                setOverviewRange(nextRange);
+                overviewRangeRef.current = nextRange;
+                fetchGlobalTelemetry(nextRange);
+              }}
+              onRefreshOverview={() => fetchGlobalTelemetry()}
               onNavigate={setActiveTab}
               onSelectTicket={handleSelectTicket}
             />

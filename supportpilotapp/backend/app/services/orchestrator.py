@@ -9,6 +9,7 @@ import hashlib
 import logging
 import re
 import secrets
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
@@ -68,18 +69,19 @@ def _status(text: str) -> dict:
     return {"type": "status", "text": text}
 
 
-def _end(ticket_id: int, text: str, status: str, card: dict | None = None, **cols) -> dict:
+def _end(ticket_id: int, text: str, status: str, card: dict | None = None, *, conn=None, defer_email_jobs: list[dict] | None = None, **cols) -> dict:
     """Jawab ko DB me likhta hai aur ticket ka status badalta hai, ek hi transaction me.
     Email connection release karne ke baad bhejta hai (pool deadlock se bachav)."""
     email_job = None
-    with pool.connection() as conn:
-        msg_id = conn.execute(
+    cm = nullcontext(conn) if conn is not None else pool.connection()
+    with cm as c:
+        msg_id = c.execute(
             "insert into messages (ticket_id, sender, content) values (%s, 'ai', %s) returning id",
             (ticket_id, text),
         ).fetchone()["id"]
-        _log(conn, ticket_id, "ai_reply", "ai",
+        _log(c, ticket_id, "ai_reply", "ai",
              {"text": text, "ticket_status": status, **{k: v for k, v in cols.items() if v}})
-        t = conn.execute(
+        t = c.execute(
             "update tickets set status=%s, use_case=coalesce(%s, use_case), "
             "resolved_by=coalesce(%s, resolved_by), handoff_reason=coalesce(%s, handoff_reason), "
             "updated_at=case when status='waiting_for_agent' and %s='waiting_for_agent' then updated_at else now() end "
@@ -89,7 +91,7 @@ def _end(ticket_id: int, text: str, status: str, card: dict | None = None, **col
         # Email only on terminal or critical waiting states, never during live chat or waiting_for_agent
         EMAILABLE_STATUSES = {"resolved_by_ai", "needs_human", "waiting_for_customer", "waiting_for_approval"}
         if t and t["customer_id"] and status in EMAILABLE_STATUSES:
-            cust = conn.execute("select email from customers where id=%s", (t["customer_id"],)).fetchone()
+            cust = c.execute("select email from customers where id=%s", (t["customer_id"],)).fetchone()
             if cust and cust["email"]:
                 tpl = email_templates.for_status(ticket_id, status, text)
                 if tpl:
@@ -103,7 +105,10 @@ def _end(ticket_id: int, text: str, status: str, card: dict | None = None, **col
                     }
 
     if email_job:
-        emailer.send_once(pool, **email_job)
+        if defer_email_jobs is not None:
+            defer_email_jobs.append(email_job)
+        else:
+            emailer.send_once(pool, **email_job)
 
     out = {"type": "reply", "text": text, "ticket_status": status, "message_id": msg_id}
     if card:
@@ -270,6 +275,13 @@ def _request_approval(
         # Random non-shared placeholder hash on approvals row; real per-approver tokens live in approval_tokens
         placeholder_hash = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
 
+        if charge_id:
+            conn.execute(
+                "update approvals set status = 'expired' "
+                "where stripe_charge_id = %s and action_type = %s and status = 'pending' and expires_at < now()",
+                (charge_id, action_type),
+            )
+
         row = conn.execute(
             "insert into approvals (ticket_id, action_type, stripe_charge_id, amount_cents, evidence, "
             "ai_suggestion, token_hash, approver_email, expires_at) "
@@ -332,14 +344,23 @@ def _request_approval(
                 "ticket_id": ticket_id,
             })
 
+        if action_type == "cancel_subscription":
+            text = replies.cancellation_needs_approval(amount_cents, ticket_id, mode=mode) + also
+        else:
+            text = replies.needs_approval(amount_cents, ticket_id, is_dup) + also
+        out = _end(
+            ticket_id,
+            text,
+            "waiting_for_approval",
+            use_case=use_case,
+            conn=conn,
+            defer_email_jobs=email_jobs,
+        )
+
     for job in email_jobs:
         emailer.send_once(pool, **job)
 
-    if action_type == "cancel_subscription":
-        text = replies.cancellation_needs_approval(amount_cents, ticket_id, mode=mode) + also
-    else:
-        text = replies.needs_approval(amount_cents, ticket_id, is_dup) + also
-    return _end(ticket_id, text, "waiting_for_approval", use_case=use_case)
+    return out
 
 
 # ---------- main flow ----------
@@ -852,8 +873,8 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: 
             "customer_exists": True,
             "stripe_customer_id": scid,
             "recent_charges": [
-                {"charge_id": c.charge_id, "amount": c.amount_cents,
-                 "refunded_cents": c.refunded_cents, "status": "succeeded",
+                {"charge_id": c.charge_id, "amount": c.amount_cents, "amount_cents": c.amount_cents,
+                 "currency": "usd", "refunded_cents": c.refunded_cents, "status": "succeeded",
                  "created_at": c.created_at.isoformat()}
                 for c in charges[:10]
             ]

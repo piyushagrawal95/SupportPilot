@@ -1,6 +1,6 @@
 /**
  * Attaches an IntersectionObserver + MutationObserver to reveal cards, sections,
- * and data rows with a smooth slide-up + fade-in animation every time the user scrolls.
+ * and data rows smoothly without ever trapping offscreen or tall elements at opacity: 0.
  */
 export function initScrollReveal(rootEl) {
   if (!rootEl) return () => {};
@@ -17,15 +17,14 @@ export function initScrollReveal(rootEl) {
           for (const entry of entries) {
             if (entry.isIntersecting) {
               entry.target.classList.add("is-visible");
-            } else {
-              entry.target.classList.remove("is-visible");
+              io.unobserve(entry.target);
             }
           }
         },
         {
-          root: rootEl,
-          threshold: 0.01,
-          rootMargin: "0px 0px -12px 0px",
+          root: null,
+          threshold: 0,
+          rootMargin: "120px 0px 120px 0px",
         }
       )
     : null;
@@ -37,7 +36,7 @@ export function initScrollReveal(rootEl) {
 
     el.classList.add("scroll-reveal");
     if (!el.style.getPropertyValue("--reveal-delay")) {
-      const delay = Math.min(indexHint, 6) * 45;
+      const delay = Math.min(indexHint, 4) * 30;
       el.style.setProperty("--reveal-delay", `${delay}ms`);
     }
 
@@ -47,6 +46,8 @@ export function initScrollReveal(rootEl) {
     }
 
     io.observe(el);
+    // Safety fallback so elements are never stuck hidden in headless/tall containers
+    setTimeout(() => el.classList.add("is-visible"), 350);
   };
 
   const scan = () => {
@@ -57,15 +58,11 @@ export function initScrollReveal(rootEl) {
   scan();
 
   const mo = new MutationObserver((mutations) => {
-    let added = false;
     for (const m of mutations) {
       if (m.addedNodes.length > 0) {
-        added = true;
+        requestAnimationFrame(scan);
         break;
       }
-    }
-    if (added) {
-      requestAnimationFrame(scan);
     }
   });
 

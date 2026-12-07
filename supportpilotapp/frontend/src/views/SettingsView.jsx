@@ -39,6 +39,9 @@ export default function SettingsView() {
   const [dailyCapDollars, setDailyCapDollars] = useState(500);
   const [autoPaused, setAutoPaused] = useState(false);
   const [approverEmails, setApproverEmails] = useState("");
+  const [llmProvider, setLlmProvider] = useState("groq");
+  const [llmModel, setLlmModel] = useState("");
+  const [llmBaseUrl, setLlmBaseUrl] = useState("");
   const [autoMode, setAutoMode] = useState({
     duplicate_charge: true,
     refund: true,
@@ -71,6 +74,9 @@ export default function SettingsView() {
       setAutoPaused(s.auto_refunds_paused);
       setApproverEmails((s.approver_emails || []).join(", "));
       setAutoMode(s.auto_mode || {});
+      setLlmProvider(s.llm_provider || res.llm?.provider || "groq");
+      setLlmModel(s.llm_model || res.llm?.model || "");
+      setLlmBaseUrl(s.llm_base_url || res.llm?.base_url || "");
     } catch (err) {
       console.error(err);
     } finally {
@@ -90,6 +96,12 @@ export default function SettingsView() {
     setSaveSuccess(false);
 
     try {
+      if (autoLimitDollars > 50 || dailyCapDollars > 500) {
+        throw new Error("Safety policy limits cannot exceed $50 single auto-refund or $500 daily cap.");
+      }
+      if (autoLimitDollars > dailyCapDollars) {
+        throw new Error("Single auto-refund limit cannot exceed the daily safety cap.");
+      }
       const emails = approverEmails
         .split(",")
         .map((s) => s.trim())
@@ -103,6 +115,9 @@ export default function SettingsView() {
         auto_refunds_paused: autoPaused,
         approver_emails: emails,
         auto_mode: autoMode,
+        llm_provider: llmProvider,
+        llm_model: llmModel.trim() || null,
+        llm_base_url: llmBaseUrl.trim() || null,
       });
 
       setSaveSuccess(true);
@@ -161,7 +176,7 @@ export default function SettingsView() {
         <Shield className="h-12 w-12 text-rose-500 mx-auto" />
         <h2 className="text-lg font-bold text-slate-900">Administrator Access Required</h2>
         <p className="text-xs text-slate-500">
-          Only Rahul (Support Manager) or users with the <strong>Admin</strong> role can view and adjust system switches, limits, and team access.
+          Only users with the <strong>Admin</strong> role can view and adjust system switches, safety caps, and team access.
         </p>
       </div>
     );
@@ -272,12 +287,12 @@ export default function SettingsView() {
               <input
                 type="number"
                 min={0}
-                max={1000}
+                max={50}
                 value={autoLimitDollars}
                 onChange={(e) => setAutoLimitDollars(Number(e.target.value))}
                 className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs font-mono font-semibold text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
               />
-              <p className="text-[11px] text-[#64748B] mt-1">Default $50. Above limit requires human approval.</p>
+              <p className="text-[11px] text-[#64748B] mt-1">Default $50 (max $50). Above limit requires human approval.</p>
             </div>
 
             <div>
@@ -287,12 +302,12 @@ export default function SettingsView() {
               <input
                 type="number"
                 min={0}
-                max={10000}
+                max={500}
                 value={dailyCapDollars}
                 onChange={(e) => setDailyCapDollars(Number(e.target.value))}
                 className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs font-mono font-semibold text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
               />
-              <p className="text-[11px] text-[#64748B] mt-1">Default $500 max automated payouts/day.</p>
+              <p className="text-[11px] text-[#64748B] mt-1">Default $500 max automated payouts/day (policy ceiling $500).</p>
             </div>
 
             <div>
@@ -362,6 +377,97 @@ export default function SettingsView() {
                 </div>
               );
             })}
+          </div>
+        </div>
+
+        {/* Section 3b: Approver Emails & LLM Provider Configuration (QA-009) */}
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
+          <div>
+            <h2 className="text-sm font-semibold text-[#111827] uppercase tracking-wider flex items-center gap-2">
+              <Shield className="h-4 w-4 text-[#635BFF]" />
+              <span>Approver Routing & AI Provider</span>
+            </h2>
+            <p className="text-xs text-[#64748B] mt-1">
+              Configure finance approver notification recipients and switch the LLM provider without code changes. Changing the model/provider requires re-running the verification suite before enabling auto-mode.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="md:col-span-2">
+              <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                Approver Emails (comma-separated)
+              </label>
+              <input
+                type="text"
+                value={approverEmails}
+                onChange={(e) => setApproverEmails(e.target.value)}
+                placeholder="kashish@cloudnotes.com, finance@cloudnotes.com"
+                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
+              />
+              <p className="text-[11px] text-[#64748B] mt-1">
+                Leave blank to notify all staff users with the Approver role automatically.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                LLM Provider
+              </label>
+              <select
+                value={llmProvider}
+                onChange={(e) => {
+                  const p = e.target.value;
+                  setLlmProvider(p);
+                  if (p === "groq") {
+                    setLlmBaseUrl("https://api.groq.com/openai/v1");
+                    setLlmModel("openai/gpt-oss-120b");
+                  } else if (p === "openai") {
+                    setLlmBaseUrl("https://api.openai.com/v1");
+                    setLlmModel("gpt-4o-mini");
+                  } else if (p === "openrouter") {
+                    setLlmBaseUrl("https://openrouter.ai/api/v1");
+                    setLlmModel("openai/gpt-4o-mini");
+                  }
+                }}
+                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs font-semibold text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
+              >
+                <option value="groq">Groq (OpenAI-Compatible)</option>
+                <option value="openai">OpenAI</option>
+                <option value="openrouter">OpenRouter</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                LLM Model ID
+              </label>
+              <input
+                type="text"
+                value={llmModel}
+                onChange={(e) => setLlmModel(e.target.value)}
+                placeholder="openai/gpt-oss-120b"
+                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs font-mono text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                Provider Base URL (HTTPS, keys managed server-side only)
+              </label>
+              <input
+                type="url"
+                value={llmBaseUrl}
+                onChange={(e) => setLlmBaseUrl(e.target.value)}
+                placeholder="https://api.groq.com/openai/v1"
+                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs font-mono text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
+              />
+              {data.llm && (
+                <p className="text-[11px] text-[#64748B] mt-1">
+                  Server Key Status: <strong>{data.llm.has_api_key ? "Configured" : "Missing"}</strong> · Fallback Provider:{" "}
+                  <strong>{data.llm.has_fallback ? "Configured" : "Not Configured"}</strong>
+                </p>
+              )}
+            </div>
           </div>
         </div>
 
@@ -458,12 +564,17 @@ export default function SettingsView() {
               <strong className="text-[#111827]">Stripe Billing Gateway</strong>
             </div>
             <p className="text-[11px] text-[#64748B] mt-1">
-              Connected and configured for payment, refund, and subscription operations.
+              Connected and configured for payment, refund, and subscription operations ({data.stripe?.key_prefix || "sk_test_••••"}).
             </p>
           </div>
-          <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold uppercase text-[10px]">
-            {data.stripe?.status}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-semibold uppercase text-[10px]">
+              {(data.stripe?.mode || "test").toUpperCase()} MODE
+            </span>
+            <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold uppercase text-[10px]">
+              {data.stripe?.status}
+            </span>
+          </div>
         </div>
 
         {health && (

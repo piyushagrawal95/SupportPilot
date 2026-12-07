@@ -64,6 +64,7 @@ class RegisterStaffRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     email: EmailStr
     password: str = Field(min_length=8, max_length=100)
+    invite_token: str | None = Field(default=None, max_length=256)
 
 
 class RoleUpgradeRequestIn(BaseModel):
@@ -296,13 +297,14 @@ def login(req: LoginRequest, request: Request, response: Response):
     with pool.connection() as conn:
         user = conn.execute(
             "select id, auth_user_id, email, name, role, availability, password_hash, "
-            "coalesce(session_version, 1) as session_version "
+            "coalesce(session_version, 1) as session_version, "
+            "coalesce(is_active, true) as is_active "
             "from staff_users where lower(email) = %s",
             (email,),
         ).fetchone()
 
         password_ok = verify_password(user["password_hash"] if user else _DUMMY_HASH, req.password)
-        if not user or not password_ok:
+        if not user or not user.get("is_active", True) or not password_ok:
             _record_login_failure(rate_key, email, client_ip)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -590,14 +592,69 @@ def register_admin(
 
 
 @router.post("/register-staff")
-def register_staff(req: RegisterStaffRequest):
+def register_staff(req: RegisterStaffRequest, request: Request, response: Response):
+    """Invite-only staff registration. Requires a valid, single-use, unexpired admin invitation."""
     email = req.email.strip().lower()
     name = req.name.strip()
+    client_ip = request.client.host if request.client else "unknown"
+    raw_invite = (req.invite_token or "").strip()
+
+    if not raw_invite:
+        audit.record_audit(
+            pool,
+            actor_type="anonymous",
+            actor_email=email,
+            action="staff_registration_blocked",
+            status="denied",
+            ip_address=client_ip,
+            details={"reason": "missing_invitation_token"},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public staff registration is disabled. Please use an admin-issued invitation link.",
+        )
+
     validate_password_strength(req.password)
     pw_hash = hash_password(req.password)
+    invite_hash = hashlib.sha256(raw_invite.encode("utf-8")).hexdigest()
     now = datetime.now(timezone.utc)
 
     with pool.connection() as conn:
+        inv = conn.execute(
+            "select id, email, role, expires_at, used_at, revoked_at "
+            "from staff_invitations where token_hash = %s for update",
+            (invite_hash,),
+        ).fetchone()
+
+        if not inv:
+            audit.record_audit(
+                conn,
+                actor_type="anonymous",
+                actor_email=email,
+                action="staff_registration_blocked",
+                status="denied",
+                ip_address=client_ip,
+                details={"reason": "invalid_invitation_token"},
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid staff invitation token")
+
+        if inv["revoked_at"] is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This staff invitation has been revoked")
+        if inv["used_at"] is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This staff invitation has already been used")
+
+        exp = inv["expires_at"]
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp < now:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This staff invitation has expired")
+
+        if inv["email"].strip().lower() != email:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This invitation was issued for a different email address",
+            )
+
         existing = conn.execute(
             "select id from staff_users where lower(email) = %s",
             (email,),
@@ -605,47 +662,56 @@ def register_staff(req: RegisterStaffRequest):
         if existing:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="An account with this email already exists")
 
+        # Role is enforced strictly from the admin-issued invitation, never from request payload
+        assigned_role = inv["role"]
         auth_id = uuid.uuid4()
         row = conn.execute(
             """
-            insert into staff_users (auth_user_id, email, name, role, availability, password_hash, last_seen_at)
-            values (%s, %s, %s, 'agent', 'away', %s, %s)
+            insert into staff_users (auth_user_id, email, name, role, availability, password_hash, last_seen_at, is_active)
+            values (%s, %s, %s, %s, 'away', %s, %s, true)
             returning id, auth_user_id
             """,
-            (auth_id, email, name, pw_hash, now),
+            (auth_id, email, name, assigned_role, pw_hash, now),
         ).fetchone()
         user_id = row["id"]
         auth_user_id = str(row["auth_user_id"])
+
+        claimed = conn.execute(
+            "update staff_invitations set used_at = now(), used_by = %s "
+            "where id = %s and used_at is null and revoked_at is null and expires_at >= now() "
+            "returning id",
+            (user_id, inv["id"]),
+        ).fetchone()
+        if not claimed:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This staff invitation is no longer valid")
+
         audit.record_audit(
             conn,
             actor_type="staff",
             actor_id=user_id,
-            actor_role="agent",
+            actor_role=assigned_role,
             actor_email=email,
-            action="staff_registered",
+            action="staff_registered_via_invite",
+            target_type="staff_invitation",
+            target_id=inv["id"],
             status="ok",
+            ip_address=client_ip,
+            details={"assigned_role": assigned_role},
         )
-
-    token = create_access_token({
-        "id": user_id,
-        "auth_user_id": auth_user_id,
-        "email": email,
-        "name": name,
-        "role": "agent",
-        "availability": "away",
-        "sv": 1,
-    })
-
-    return {
-        "token": token,
-        "user": {
-            "id": user_id,
-            "email": email,
-            "name": name,
-            "role": "agent",
-            "availability": "away",
-        },
-    }
+        return _issue_session(
+            conn,
+            {
+                "id": user_id,
+                "auth_user_id": auth_user_id,
+                "email": email,
+                "name": name,
+                "role": assigned_role,
+                "availability": "away",
+                "session_version": 1,
+            },
+            request,
+            response,
+        )
 
 
 @router.post("/role-request")

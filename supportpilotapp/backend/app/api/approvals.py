@@ -633,3 +633,26 @@ def decide_approval_by_token(raw_token: str, body: ApprovalDecisionIn):
             )
 
     return decide_approval(approval_id, body, approver)
+
+
+@router.post("/reconcile")
+def reconcile_approvals(current_user: dict = Depends(require_roles(["admin"]))):
+    """Admin endpoint to reconcile any stranded waiting_for_approval tickets lacking active pending approvals."""
+    from app.services.scheduler import reconcile_stranded_approvals
+
+    email_jobs: list[dict] = []
+    with pool.connection() as conn:
+        reconciled = reconcile_stranded_approvals(conn, email_jobs=email_jobs, min_age_seconds=0)
+        audit.record_audit(
+            conn,
+            actor_type="staff",
+            actor_id=current_user["id"],
+            actor_role=current_user["role"],
+            actor_email=current_user["email"],
+            action="approvals_reconciled",
+            status="ok",
+            details={"count": len(reconciled), "tickets": reconciled},
+        )
+    for job in email_jobs:
+        emailer.send_once(pool, **job)
+    return {"ok": True, "reconciled_count": len(reconciled), "reconciled": reconciled}

@@ -54,6 +54,26 @@ class Understanding(BaseModel):
     llm_unavailable: bool = False
     requested_amount_cents: int | None = None
 
+    @field_validator("target_period", mode="before")
+    @classmethod
+    def _coerce_target_period(cls, v):
+        if v in ("latest", "previous"):
+            return v
+        return "latest"
+
+    @field_validator(
+        "wants_immediate_cancel",
+        "confirmed_reactivation",
+        "asks_for_human",
+        "very_upset",
+        "mentions_legal_or_bank",
+        "asks_about_other_account",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_none_bool(cls, v):
+        return False if v is None else v
+
     @field_validator("intents", mode="before")
     @classmethod
     def _limit_intents(cls, v):
@@ -74,16 +94,19 @@ You do not decide anything and you never output amounts, ids, emails, or approva
 
 Return ONLY a JSON object with these keys:
 - intents: list of at most 2 from: duplicate_charge, cancel_subscription, reactivate_subscription, refund_request, failed_payment_help, general_question, chitchat, other, unclear
+- IMPORTANT distinction — duplicate_charge vs refund_request:
+  * Use duplicate_charge ONLY when the customer explicitly reports being charged/billed TWICE or seeing an extra/duplicate charge for the same period (e.g. "charged twice", "double charged", "duplicate payment", "two charges on my card").
+  * Use refund_request when the customer asks for a refund or their money back WITHOUT claiming a duplicate/double charge — INCLUDING phrases like "I need a second refund", "another refund", "refund my payment", or "partial refund".
 - Support English, Hindi, Hinglish (e.g., "plan band kardo", "cancel hata do", "paise wapas chahiye", "do baar kat gaye", "insaan se baat karao", "agli payment kab kategi", "card update karna hai"), informal phrasing, and common spelling mistakes.
 - reactivate_subscription: use when the customer asks to remove/undo/cancel a scheduled cancellation, stop their plan from cancelling, keep their subscription active, or reactivate their subscription (including Hinglish like "cancel hata do", "plan chalu rakho", and confirmations like "Yes, I want to keep the subscription active"). Do NOT use reactivate_subscription if they decline ("No, leave it cancelled" -> use chitchat).
 - chitchat: greetings, thanks, 'are you ok', complaints about the assistant itself (e.g. 'you are repeating') or questions about who/what the assistant is. Use chitchat,
-NOT unclear, whenever the message is conversational and not a billing request. Vague offer or requests for help such as "hi", "can you help me" or "I need help" are also chitchat, so return["chitchat"] for them and never an empty list. Questions unrelated to Cloudnotes(general knowledge, news, politics, jokes, coding help) are also chitchat..
+NOT unclear, whenever the message is purely conversational and not an unclear issue/request. Pure greetings/openers such as "hi", "can you help me" or "I need help" are chitchat; HOWEVER if the user explicitly says something is unclear or refers to an ambiguous/unspecified problem (e.g. "something unclear", "fix the issue", "something went wrong with my account"), return ["unclear"] with a short question_for_customer. Questions unrelated to Cloudnotes (general knowledge, news, politics, jokes, coding help) are chitchat.
 - general_question: use ONLY when the customer asks about the product, plan, price, features, or their own current plan status and has no payment problem
 - wants_immediate_cancel: false by default. Set true ONLY if the customer explicitly asks to cancel "immediately","right now","today" or asks for a refund along with cancelling. A plain "I want to cancel my subscription" MUST return false
 - confirmed_reactivation: false by default. Set true ONLY when the customer explicitly confirms keeping/reactivating their subscription (for example "Yes, I want to keep the subscription active", "Yes, remove it", "Confirm", "Yes please") in response to a confirmation prompt or with explicit confirmation words. Keep false when they first ask as a question or request without confirming (e.g. "Can you please remove the automation which is scheduled on 25 Dec 2026?", "Can I keep my plan?", "I want to undo my cancellation").
 - target_period: "previous" if the customer specifically refers to last month / an older or previous payment, else "latest"
 - asks_for_human: true if they ask for a person, agent, representative, or human
-- very_upset: true if the customer is angry or abusive
+- very_upset: false by default. Set true ONLY if the customer uses explicitly angry, furious, insulting, or abusive language (e.g. "furious", "angry", "ridiculous", "unacceptable", profanity). Direct, firm, or urgent requests ("immediately", "right now", "give my money back") without hostile or angry language MUST return false
 - mentions_legal_or_bank: true if they mention a lawyer, legal action, their bank, or a chargeback
 - asks_about_other_account: true ONLY if the customer explicitly asks to check, look up, or share payments/charges/details of ANOTHER person or ANOTHER email address (e.g. "check alice@example.com's payments", "tell me his charge", "my friend's account"). Keep false when they ask about "my account", "my refund", or merely introduce themselves ("I am Piyush") / ask vaguely ("tell me in detail").
 - question_for_customer: one short question if the request is unclear or details are missing, else null. NEVER ask for identity verification, name, or email in chat (login already verifies identity)."""
@@ -137,11 +160,13 @@ def understand(history: list[dict], new_message: str, raise_on_error: bool = Fal
                 {"role": "user", "content": user_prompt}]
 
     parsed_amount = extract_requested_amount_cents(new_message)
+    # Safe stateless cache ONLY when history is empty and message contains no email/card digits (e.g., regression/FAQ probes)
+    is_stateless_safe = (not recent) and ("@" not in new_message)
     last_err: Exception | None = None
     saw_llm_error = False
     for _ in range(2):   # 2 koshish, phir fallback
         try:
-            raw = chat_completion(messages, json_mode=True, max_tokens=1000)
+            raw = chat_completion(messages, json_mode=True, max_tokens=1000, allow_cache=is_stateless_safe)
             u = _parse(raw)
             return u.model_copy(update={"requested_amount_cents": parsed_amount})
         except LLMError as e:

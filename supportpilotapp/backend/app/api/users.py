@@ -1,10 +1,13 @@
-from datetime import datetime, timezone
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
+from app.core.config import settings as app_settings
 from app.core.security import require_roles
 from app.db.pool import pool
-from app.services import audit
+from app.services import audit, emailer
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -13,6 +16,11 @@ class RoleChangeIn(BaseModel):
 
 class RoleDecisionIn(BaseModel):
     decision: Literal["approved", "rejected"]
+
+class StaffInviteIn(BaseModel):
+    email: EmailStr
+    role: Literal["agent", "approver", "admin", "viewer"] = "agent"
+    expires_hours: int = Field(default=48, ge=1, le=168)
 
 @router.get("/overview")
 def get_users_overview(
@@ -178,3 +186,106 @@ def decide_role_request(
         )
 
     return {"ok": True, "decision": body.decision}
+
+
+@router.get("/invitations")
+def list_staff_invitations(_: dict = Depends(require_roles(["admin"]))):
+    with pool.connection() as conn:
+        rows = conn.execute(
+            """
+            select i.id, i.email, i.role, i.expires_at, i.used_at, i.revoked_at, i.created_at,
+                   inviter.email as invited_by_email,
+                   used_user.email as used_by_email
+            from staff_invitations i
+            left join staff_users inviter on inviter.id = i.invited_by
+            left join staff_users used_user on used_user.id = i.used_by
+            order by i.created_at desc
+            limit 100
+            """
+        ).fetchall()
+    return {"invitations": [dict(r) for r in rows]}
+
+
+@router.post("/invitations")
+def create_staff_invitation(
+    body: StaffInviteIn,
+    current_user: dict = Depends(require_roles(["admin"])),
+):
+    email = body.email.strip().lower()
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=body.expires_hours)
+
+    with pool.connection() as conn:
+        existing = conn.execute("select id from staff_users where lower(email) = %s", (email,)).fetchone()
+        if existing:
+            raise HTTPException(status_code=409, detail="A staff account with this email already exists")
+
+        conn.execute(
+            "update staff_invitations set revoked_at = now() "
+            "where lower(email) = %s and used_at is null and revoked_at is null",
+            (email,),
+        )
+        inv = conn.execute(
+            """
+            insert into staff_invitations (email, role, token_hash, invited_by, expires_at)
+            values (%s, %s, %s, %s, %s)
+            returning id, email, role, expires_at, created_at
+            """,
+            (email, body.role, token_hash, current_user["id"], expires_at),
+        ).fetchone()
+        audit.record_audit(
+            conn,
+            actor_type="staff",
+            actor_id=current_user["id"],
+            actor_role=current_user["role"],
+            actor_email=current_user["email"],
+            action="staff_invitation_created",
+            target_type="staff_invitation",
+            target_id=inv["id"],
+            status="ok",
+            details={"invited_email": email, "role": body.role, "expires_hours": body.expires_hours},
+        )
+
+    invite_url = f"{app_settings.frontend_url.rstrip('/')}/?invite={raw_token}"
+    emailer.send_once(
+        pool,
+        dedupe_key=f"staff_invite:{inv['id']}",
+        to_email=email,
+        subject="Your SupportPilot Staff Invitation",
+        text=(
+            f"Hello,\n\nYou have been invited by {current_user.get('email')} to join SupportPilot with role '{body.role}'.\n"
+            f"Accept your single-use invitation (expires in {body.expires_hours} hours):\n{invite_url}\n\n"
+            "SupportPilot Operations"
+        ),
+    )
+    return {"ok": True, "invitation": dict(inv), "invite_token": raw_token, "invite_url": invite_url}
+
+
+@router.delete("/invitations/{invite_id}")
+def revoke_staff_invitation(
+    invite_id: int,
+    current_user: dict = Depends(require_roles(["admin"])),
+):
+    with pool.connection() as conn:
+        row = conn.execute(
+            "update staff_invitations set revoked_at = now() "
+            "where id = %s and used_at is null and revoked_at is null "
+            "returning id, email, role",
+            (invite_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Active unused invitation not found")
+        audit.record_audit(
+            conn,
+            actor_type="staff",
+            actor_id=current_user["id"],
+            actor_role=current_user["role"],
+            actor_email=current_user["email"],
+            action="staff_invitation_revoked",
+            target_type="staff_invitation",
+            target_id=invite_id,
+            status="ok",
+            details={"invited_email": row["email"], "role": row["role"]},
+        )
+    return {"ok": True, "revoked_id": invite_id}

@@ -9,7 +9,7 @@ from app.core.config import settings as app_settings
 from app.core.security import get_current_staff, require_roles
 from app.api.auth import hash_password, validate_password_strength
 from app.db.pool import pool
-from app.services import audit
+from app.services import audit, llm
 from app.services.understand import SYSTEM_PROMPT
 
 import re
@@ -17,6 +17,8 @@ import re
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 _EMAIL_OK = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+MAX_SAFE_DAILY_CAP_CENTS = 50000       # $500.00 policy ceiling
+MAX_SAFE_SINGLE_REFUND_CENTS = 5000    # $50.00 policy ceiling
 
 class SettingsUpdateIn(BaseModel):
     ai_enabled: bool | None = None
@@ -26,6 +28,9 @@ class SettingsUpdateIn(BaseModel):
     auto_refunds_paused: bool | None = None
     approver_emails: list[str] | None = None
     auto_mode: dict[str, bool] | None = None
+    llm_provider: Literal["groq", "openai", "openrouter"] | None = None
+    llm_model: str | None = Field(default=None, max_length=120)
+    llm_base_url: str | None = Field(default=None, max_length=250)
 
 class TeamMemberCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
@@ -57,6 +62,7 @@ def get_settings(_: dict = Depends(require_roles(["admin"]))):
         stripe_status = "error"
         stripe_error = str(e)
 
+    llm_cfg = llm.resolve_llm_config()
     return {
         "settings": dict(s),
         "team": [dict(m) for m in team],
@@ -65,6 +71,18 @@ def get_settings(_: dict = Depends(require_roles(["admin"]))):
             "mode": "test" if app_settings.stripe_secret_key.startswith(("sk_test_","rk_test_")) else "live",
             "key_prefix": f"{app_settings.stripe_secret_key[:8]}••••••••••••",
             "error": stripe_error,
+        },
+        "llm": {
+            "provider": llm_cfg["provider"],
+            "model": llm_cfg["model"],
+            "base_url": llm_cfg["base_url"],
+            "has_api_key": bool(llm_cfg.get("api_key")),
+            "has_fallback": bool(
+                app_settings.fallback_llm_api_key
+                or app_settings.openai_api_key
+                or app_settings.openrouter_api_key
+            ),
+            "available_providers": list(llm.PROVIDER_DEFAULTS.keys()),
         },
     }
 
@@ -75,6 +93,12 @@ def update_settings(
 ):
     updates = []
     params = []
+
+    # Safety policy ceilings: max $50 single auto refund and max $500 daily auto cap
+    if body.auto_refund_limit_cents is not None and body.auto_refund_limit_cents > MAX_SAFE_SINGLE_REFUND_CENTS:
+        raise HTTPException(status_code=400, detail="Single automatic refund limit cannot exceed the $50.00 policy limit.")
+    if body.daily_cap_cents is not None and body.daily_cap_cents > MAX_SAFE_DAILY_CAP_CENTS:
+        raise HTTPException(status_code=400, detail="Daily automatic refund cap cannot exceed the $500.00 policy safety limit.")
 
     # One automatic refund can never be bigger than the whole day's cap (the cap would be meaningless).
     if body.auto_refund_limit_cents is not None or body.daily_cap_cents is not None:
@@ -118,7 +142,7 @@ def update_settings(
     if body.auto_mode is not None:
         # Bug 6 & Bug 5 fix: Gating auto_mode on test runs, prompt hash, and model stability
         current_prompt_hash = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:16]
-        current_model = app_settings.llm_model or "groq/llama-3.3-70b-versatile"
+        current_model = (body.llm_model or "").strip() or llm.resolve_llm_config().get("model") or app_settings.llm_model or "openai/gpt-oss-120b"
 
         with pool.connection() as conn:
             curr_s = conn.execute(
@@ -147,6 +171,19 @@ def update_settings(
 
         updates.append("auto_mode = %s")
         params.append(Jsonb(body.auto_mode))
+    if body.llm_provider is not None:
+        updates.append("llm_provider = %s")
+        params.append(body.llm_provider)
+    if body.llm_model is not None:
+        cleaned_model = body.llm_model.strip() or None
+        updates.append("llm_model = %s")
+        params.append(cleaned_model)
+    if body.llm_base_url is not None:
+        cleaned_url = body.llm_base_url.strip().rstrip("/") or None
+        if cleaned_url and not cleaned_url.startswith("https://"):
+            raise HTTPException(status_code=400, detail="LLM base URL must start with https://")
+        updates.append("llm_base_url = %s")
+        params.append(cleaned_url)
 
     if not updates:
         raise HTTPException(status_code=400, detail="No settings fields to update")
@@ -156,6 +193,8 @@ def update_settings(
 
     with pool.connection() as conn:
         updated = conn.execute(sql, tuple(params)).fetchone()
+        if body.llm_provider is not None or body.llm_model is not None or body.llm_base_url is not None:
+            llm.invalidate_config_cache()
         changed_fields = {
             k: v
             for k, v in body.model_dump(exclude_none=True).items()
@@ -192,7 +231,7 @@ def update_settings(
 @router.post("/team")
 def add_team_member(
     body: TeamMemberCreateIn,
-    _: dict = Depends(require_roles(["admin"])),
+    current_user: dict = Depends(require_roles(["admin"])),
 ):
     validate_password_strength(body.password)
     with pool.connection() as conn:
@@ -204,12 +243,24 @@ def add_team_member(
         pw_hash = hash_password(body.password)
         row = conn.execute(
             """
-            insert into staff_users (auth_user_id, email, name, role, availability, password_hash)
-            values (%s, %s, %s, %s, 'away', %s)
+            insert into staff_users (auth_user_id, email, name, role, availability, password_hash, is_active)
+            values (%s, %s, %s, %s, 'away', %s, true)
             returning id, auth_user_id, email, name, role, availability, created_at
             """,
             (auth_id, body.email.strip().lower(), body.name.strip(), body.role, pw_hash),
         ).fetchone()
+        audit.record_audit(
+            conn,
+            actor_type="staff",
+            actor_id=current_user["id"],
+            actor_role=current_user["role"],
+            actor_email=current_user["email"],
+            action="staff_created_by_admin",
+            target_type="staff_user",
+            target_id=row["id"],
+            status="ok",
+            details={"email": row["email"], "role": row["role"]},
+        )
 
         return {"ok": True, "member": dict(row)}
 
@@ -246,6 +297,8 @@ def update_team_member(
 
     with pool.connection() as conn:
         updated = conn.execute(sql, tuple(params)).fetchone()
+        if body.llm_provider is not None or body.llm_model is not None or body.llm_base_url is not None:
+            llm.invalidate_config_cache()
         if not updated:
             raise HTTPException(status_code=404, detail="Team member not found")
         if body.password is not None or body.role is not None:

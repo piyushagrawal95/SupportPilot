@@ -207,6 +207,16 @@ def execute_refund(pool, *, ticket_id: int, stripe_customer_id: str, charge_id: 
 
             _finish(c, action_id, ticket_id, executed_by, "done", stripe_ref=refund["id"],
                     data={"charge_id": charge_id, "amount_cents": amount_cents})
+            if executed_by == "ai_auto":
+                cap_row = c.execute(
+                    "select (select daily_cap_cents from settings where id=1) as cap, "
+                    "coalesce(sum(amount_cents), 0) as total from actions "
+                    "where type='refund' and status='done' and executed_by='ai_auto' "
+                    "and (completed_at at time zone %s)::date = (now() at time zone %s)::date",
+                    (CAP_TZ, CAP_TZ),
+                ).fetchone()
+                if cap_row and cap_row["cap"] is not None and cap_row["total"] >= cap_row["cap"]:
+                    c.execute("update settings set auto_refunds_paused=true, updated_at=now() where id=1")
             c.commit()
             return ActionResult("done", "Refund completed", refund["id"], amount_cents)
         except Exception:

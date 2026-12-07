@@ -400,6 +400,7 @@ def test_scheduler_expires_overdue_approvals_and_skips_paid_failed_payment_invoi
         [],
         [{"id": 99, "ticket_id": 30, "amount_cents": 8000, "action_type": "refund", "evidence": {"linked_ticket_ids": [30]}}],
         [{"ticket_id": 30, "email": "priya@example.com"}],
+        [],  # 2b: reconcile_stranded_approvals
         [{"email": "admin1@cloudnotes.com"}, {"email": "admin2@cloudnotes.com"}],
         [{"id": 100, "ticket_id": 31, "amount_cents": 8000, "token_hash": "h", "created_at": datetime.now(timezone.utc) - timedelta(hours=13)}],
         [],

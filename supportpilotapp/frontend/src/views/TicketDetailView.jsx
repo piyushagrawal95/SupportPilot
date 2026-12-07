@@ -15,11 +15,13 @@ import {
   Mail,
 } from "lucide-react";
 import { api } from "../api";
+import { useAuth } from "../context/AuthContext";
 import { Card, StatusBadge, Button, Skeleton, Modal, Spinner, LoadingState } from "../components/ui";
 
 const SYSTEM_STATUSES = ["resolved_by_ai", "waiting_for_approval", "waiting_for_agent"];
 
 export default function TicketDetailView({ ticketId, onBack }) {
+  const { isAgent, isViewer } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [replyText, setReplyText] = useState("");
@@ -139,8 +141,39 @@ export default function TicketDetailView({ ticketId, onBack }) {
 
   const { ticket, messages = [], events = [], actions = [], approvals = [] } = data;
 
-  const factsEvent = events.find((e) => e.kind === "facts_checked");
-  const ruleEvent = events.find((e) => e.kind === "rule_decision");
+  const factsEvents = events.filter((e) => e.kind === "facts_checked");
+  const factsEvent = factsEvents.length > 0 ? factsEvents[factsEvents.length - 1] : null;
+  const ruleEvents = events.filter((e) => e.kind === "rule_decision");
+  const ruleEvent = ruleEvents.length > 0 ? ruleEvents[ruleEvents.length - 1] : null;
+
+  const factsData = factsEvent?.data || null;
+  const normalizedCharges = (() => {
+    const raw = Array.isArray(factsData?.recent_charges)
+      ? factsData.recent_charges
+      : Array.isArray(factsData?.charges)
+      ? factsData.charges
+      : [];
+    return raw.map((ch) => {
+      const amountCents =
+        typeof ch.amount_cents === "number"
+          ? ch.amount_cents
+          : typeof ch.amount === "number"
+          ? ch.amount
+          : null;
+      const refundedCents = typeof ch.refunded_cents === "number" ? ch.refunded_cents : 0;
+      return {
+        charge_id: ch.charge_id || ch.id || null,
+        amount_cents: amountCents,
+        currency: (ch.currency || "usd").toUpperCase(),
+        refunded_cents: refundedCents,
+        status: ch.status || (amountCents !== null ? "succeeded" : "unknown"),
+        created_at: ch.created_at || null,
+      };
+    });
+  })();
+  const customerExists = Boolean(
+    factsData?.customer_exists ?? (factsData?.stripe_customer_id || ticket.stripe_customer_id || normalizedCharges.length > 0)
+  );
   const impersonationEvent = events.find((e) => e.kind === "impersonation_attempt");
   const isSuspiciousImpersonation =
     Boolean(impersonationEvent) ||
@@ -198,42 +231,53 @@ export default function TicketDetailView({ ticketId, onBack }) {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {!ticket.assigned_agent_id ? (
-              <Button onClick={handleTakeover} disabled={takeoverBusy} size="sm">
-                {takeoverBusy ? <Spinner size="xs" className="text-white" /> : <Headphones className="h-3.5 w-3.5" />}
-                <span>{takeoverBusy ? "Please wait…" : "Take Over Ticket"}</span>
-              </Button>
-            ) : (
-              <span className="text-xs font-medium text-[#111827] bg-[#F8FAFC] px-3 py-1.5 rounded-xl border border-[#E2E8F0] inline-flex items-center gap-1.5">
-                <Headphones className="h-3.5 w-3.5 text-[#635BFF]" />
-                <span>
-                  Assigned: <strong>{ticket.agent_name || "Agent"}</strong>
-                </span>
+            {isViewer ? (
+              <span className="text-xs font-semibold text-[#64748B] bg-[#F8FAFC] px-3 py-1.5 rounded-xl border border-[#E2E8F0] inline-flex items-center gap-1.5">
+                <Shield className="h-3.5 w-3.5 text-[#635BFF]" />
+                <span>Read-Only Audit View</span>
               </span>
-            )}
+            ) : (
+              <>
+                {!ticket.assigned_agent_id ? (
+                  isAgent && (
+                    <Button onClick={handleTakeover} disabled={takeoverBusy} size="sm">
+                      {takeoverBusy ? <Spinner size="xs" className="text-white" /> : <Headphones className="h-3.5 w-3.5" />}
+                      <span>{takeoverBusy ? "Please wait…" : "Take Over Ticket"}</span>
+                    </Button>
+                  )
+                ) : (
+                  <span className="text-xs font-medium text-[#111827] bg-[#F8FAFC] px-3 py-1.5 rounded-xl border border-[#E2E8F0] inline-flex items-center gap-1.5">
+                    <Headphones className="h-3.5 w-3.5 text-[#635BFF]" />
+                    <span>
+                      Assigned: <strong>{ticket.agent_name || "Agent"}</strong>
+                    </span>
+                  </span>
+                )}
 
-            <select
-              value={ticket.status}
-              disabled={statusBusy}
-              onChange={(e) => handleStatusChange(e.target.value)}
-              className="bg-white border border-[#E2E8F0] rounded-xl px-3 py-1.5 text-xs font-medium text-[#111827] focus:outline-none focus:border-[#635BFF] disabled:opacity-60"
-            >
-              {SYSTEM_STATUSES.includes(ticket.status) && (
-                <option value={ticket.status} disabled>
-                  {ticket.status.replaceAll("_", " ")} (system)
-                </option>
-              )}
-              <option value="open">Open</option>
-              <option value="waiting_for_customer">Waiting for Customer</option>
-              <option value="needs_human">Needs a Human</option>
-              <option value="closed">Closed</option>
-            </select>
+                <select
+                  value={ticket.status}
+                  disabled={statusBusy}
+                  onChange={(e) => handleStatusChange(e.target.value)}
+                  className="bg-white border border-[#E2E8F0] rounded-xl px-3 py-1.5 text-xs font-medium text-[#111827] focus:outline-none focus:border-[#635BFF] disabled:opacity-60"
+                >
+                  {SYSTEM_STATUSES.includes(ticket.status) && (
+                    <option value={ticket.status} disabled>
+                      {ticket.status.replaceAll("_", " ")} (system)
+                    </option>
+                  )}
+                  <option value="open">Open</option>
+                  <option value="waiting_for_customer">Waiting for Customer</option>
+                  <option value="needs_human">Needs a Human</option>
+                  <option value="closed">Closed</option>
+                </select>
 
-            {!ticket.flagged_wrong && (
-              <Button variant="dangerSoft" size="sm" onClick={() => setFlagOpen(true)}>
-                <Flag className="h-3.5 w-3.5" />
-                <span>Flag Wrong Decision</span>
-              </Button>
+                {!ticket.flagged_wrong && (
+                  <Button variant="dangerSoft" size="sm" onClick={() => setFlagOpen(true)}>
+                    <Flag className="h-3.5 w-3.5" />
+                    <span>Flag Wrong Decision</span>
+                  </Button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -354,22 +398,29 @@ export default function TicketDetailView({ ticketId, onBack }) {
             )}
           </div>
 
-          <form
-            onSubmit={handleSendReply}
-            className="p-3.5 border-t border-[#E2E8F0] bg-[#F8FAFC] flex gap-2.5 items-center"
-          >
-            <input
-              type="text"
-              value={replyText}
-              onChange={(e) => setReplyText(e.target.value)}
-              placeholder="Write a reply to the customer as a live agent…"
-              className="flex-1 bg-white border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs text-[#111827] placeholder-[#64748B] focus:outline-none focus:border-[#635BFF]"
-            />
-            <Button type="submit" disabled={!replyText.trim() || sending}>
-              {sending ? <Spinner size="xs" className="text-white" /> : <Send className="h-3.5 w-3.5" />}
-              <span>{sending ? "Please wait…" : "Send Reply"}</span>
-            </Button>
-          </form>
+          {!isViewer && isAgent ? (
+            <form
+              onSubmit={handleSendReply}
+              className="p-3.5 border-t border-[#E2E8F0] bg-[#F8FAFC] flex gap-2.5 items-center"
+            >
+              <input
+                type="text"
+                value={replyText}
+                onChange={(e) => setReplyText(e.target.value)}
+                placeholder="Write a reply to the customer as a live agent…"
+                className="flex-1 bg-white border border-[#E2E8F0] rounded-xl px-3.5 py-2 text-xs text-[#111827] placeholder-[#64748B] focus:outline-none focus:border-[#635BFF]"
+              />
+              <Button type="submit" disabled={!replyText.trim() || sending}>
+                {sending ? <Spinner size="xs" className="text-white" /> : <Send className="h-3.5 w-3.5" />}
+                <span>{sending ? "Please wait…" : "Send Reply"}</span>
+              </Button>
+            </form>
+          ) : (
+            <div className="p-3 border-t border-[#E2E8F0] bg-[#F8FAFC] text-xs text-[#64748B] flex items-center gap-2">
+              <Shield className="h-3.5 w-3.5 text-[#64748B]" />
+              <span>Replies are restricted to Support Agents and Administrators.</span>
+            </div>
+          )}
         </Card>
 
         {/* Right Column (5 cols): Structured Evidence, Policy, Actions & Audit */}
@@ -491,22 +542,53 @@ export default function TicketDetailView({ ticketId, onBack }) {
                 <CreditCard className="h-4 w-4 text-amber-600" />
                 <h2 className="text-xs font-semibold text-[#111827] uppercase tracking-wider">Stripe Facts Checked</h2>
               </div>
-              <div className="bg-[#F8FAFC] rounded-xl p-3 border border-[#E2E8F0] text-xs space-y-1.5 font-mono text-[#111827]">
+              <div className="bg-[#F8FAFC] rounded-xl p-3 border border-[#E2E8F0] text-xs space-y-2 font-mono text-[#111827]">
                 <p>
                   <span className="text-[#64748B]">Customer Exists:</span>{" "}
-                  <strong className={factsEvent.data?.customer_exists ? "text-emerald-700" : "text-rose-700"}>
-                    {factsEvent.data?.customer_exists ? "Yes" : "No"}
+                  <strong className={customerExists ? "text-emerald-700" : "text-rose-700"}>
+                    {customerExists ? "Yes" : "No"}
                   </strong>
                 </p>
+                {(factsData?.stripe_customer_id || ticket.stripe_customer_id) && (
+                  <p className="text-[11px] truncate">
+                    <span className="text-[#64748B]">Stripe Customer:</span>{" "}
+                    <span>{factsData?.stripe_customer_id || ticket.stripe_customer_id}</span>
+                  </p>
+                )}
+                {factsData?.stripe_status && (
+                  <p className="text-[11px]">
+                    <span className="text-[#64748B]">Subscription Status:</span>{" "}
+                    <strong className="capitalize">{factsData.stripe_status}</strong>
+                  </p>
+                )}
                 <p>
                   <span className="text-[#64748B]">Charges Found:</span>{" "}
-                  <strong>{factsEvent.data?.recent_charges?.length || 0}</strong>
+                  <strong>{normalizedCharges.length}</strong>
                 </p>
-                {factsEvent.data?.recent_charges?.length > 0 && (
-                  <p className="text-[11px] text-[#64748B] pt-1">
-                    Latest: ${(factsEvent.data.recent_charges[0].amount / 100).toFixed(2)} (
-                    {factsEvent.data.recent_charges[0].status})
-                  </p>
+                {normalizedCharges.length > 0 && (
+                  <div className="pt-1.5 border-t border-[#E2E8F0] space-y-1.5">
+                    {normalizedCharges.slice(0, 5).map((ch, idx) => (
+                      <div key={ch.charge_id || idx} className="text-[11px] bg-white border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#111827]">
+                            {ch.amount_cents !== null ? `$${(ch.amount_cents / 100).toFixed(2)} ${ch.currency}` : "Amount N/A"}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px]">
+                            {ch.status}
+                          </span>
+                        </div>
+                        {ch.charge_id && (
+                          <div className="text-[10px] text-[#64748B] truncate">{ch.charge_id}</div>
+                        )}
+                        <div className="flex items-center justify-between text-[10px] text-[#64748B]">
+                          <span>{ch.created_at ? new Date(ch.created_at).toLocaleDateString() : ""}</span>
+                          {ch.refunded_cents > 0 && (
+                            <span className="text-amber-700">Refunded: ${(ch.refunded_cents / 100).toFixed(2)}</span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             </Card>

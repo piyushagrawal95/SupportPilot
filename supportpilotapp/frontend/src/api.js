@@ -1,4 +1,8 @@
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:8001";
+const API_BASE =
+  import.meta.env.VITE_API_URL ||
+  (typeof window !== "undefined" && !["localhost", "127.0.0.1"].includes(window.location.hostname)
+    ? "https://supportpilot-d9v2.onrender.com"
+    : "http://localhost:8001");
 
 export function getToken() {
   return localStorage.getItem("supportpilot_token");
@@ -20,25 +24,38 @@ export async function apiRequest(endpoint, options = {}) {
     ...options.headers,
   };
 
-  const controller = new AbortController();
-  const timeoutMs = options.timeoutMs ?? 60000;
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
+  const method = (options.method || "GET").toUpperCase();
+  const canRetry = method === "GET";
   let res;
-  try {
-    res = await fetch(`${API_BASE}${endpoint}`, {
-      credentials: "include",
-      ...options,
-      headers,
-      signal: options.signal || controller.signal,
-    });
-  } catch (err) {
-    if (err.name === "AbortError") {
-      throw new Error("Server timed out while responding. It may still be waking up — please wait a moment and try again.");
+
+  for (let attempt = 0; attempt < (canRetry ? 2 : 1); attempt++) {
+    const controller = new AbortController();
+    const timeoutMs = options.timeoutMs ?? 60000;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      res = await fetch(`${API_BASE}${endpoint}`, {
+        credentials: "include",
+        ...options,
+        headers,
+        signal: options.signal || controller.signal,
+      });
+      if (canRetry && attempt === 0 && [502, 503, 504].includes(res.status)) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      break;
+    } catch (err) {
+      if (err.name === "AbortError") {
+        throw new Error("Server timed out while responding. It may still be waking up — please wait a moment and try again.");
+      }
+      if (canRetry && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      throw new Error("SupportPilot backend is waking up or temporarily unreachable. Please try again in a moment.");
+    } finally {
+      clearTimeout(timeoutId);
     }
-    throw new Error("Could not reach SupportPilot backend. Make sure the backend server is running.");
-  } finally {
-    clearTimeout(timeoutId);
   }
 
   if (res.status === 401 && !endpoint.includes("/auth/login")) {
@@ -67,8 +84,11 @@ export const api = {
     apiRequest("/api/auth/change-password", { method: "POST", body: JSON.stringify({ current_password, new_password }) }),
   registerAdmin: (name, email, password) =>
     apiRequest("/api/auth/register-admin", { method: "POST", body: JSON.stringify({ name, email, password }) }),
-  registerStaff: (name, email, password) =>
-    apiRequest("/api/auth/register-staff", { method: "POST", body: JSON.stringify({ name, email, password }) }),
+  registerStaff: (name, email, password, invite_token) =>
+    apiRequest("/api/auth/register-staff", {
+      method: "POST",
+      body: JSON.stringify({ name, email, password, invite_token }),
+    }),
   requestRoleUpgrade: (requested_role, reason) =>
     apiRequest("/api/auth/role-request", { method: "POST", body: JSON.stringify({ requested_role, reason }) }),
   getMyRoleRequests: () => apiRequest("/api/auth/my-role-requests"),
@@ -79,7 +99,7 @@ export const api = {
   heartbeat: () => apiRequest("/api/auth/me").catch(() => null),
 
   // Overview
-  getOverview: () => apiRequest("/api/overview"),
+  getOverview: (range = "today") => apiRequest(`/api/overview?range=${encodeURIComponent(range)}`),
 
   // Tickets
   getTickets: (params = {}) => {
@@ -123,7 +143,7 @@ export const api = {
   },
 
   // Performance
-  getPerformance: () => apiRequest("/api/performance"),
+  getPerformance: (range = "all") => apiRequest(`/api/performance?range=${encodeURIComponent(range)}`),
 
   // Settings
   getSettings: () => apiRequest("/api/settings"),
@@ -137,6 +157,13 @@ export const api = {
   updateStaffRole: (id, role) => apiRequest(`/api/users/staff/${id}/role`, { method: "PUT", body: JSON.stringify({ role }) }),
   deleteStaffUser: (id) => apiRequest(`/api/users/staff/${id}`, { method: "DELETE" }),
   decideRoleRequest: (id, decision) => apiRequest(`/api/users/role-requests/${id}/decide`, { method: "POST", body: JSON.stringify({ decision }) }),
+  getStaffInvitations: () => apiRequest("/api/users/invitations"),
+  createStaffInvitation: (email, role = "agent", expires_hours = 48) =>
+    apiRequest("/api/users/invitations", {
+      method: "POST",
+      body: JSON.stringify({ email, role, expires_hours }),
+    }),
+  revokeStaffInvitation: (id) => apiRequest(`/api/users/invitations/${id}`, { method: "DELETE" }),
 
   // Security Monitoring & Immutable Audit Logs
   getAuditLogs: (params = {}) => {

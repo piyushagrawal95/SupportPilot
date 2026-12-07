@@ -67,12 +67,15 @@ function DonutChart({ segments, centerLabel, centerValue }) {
 export default function OverviewView({
   overview,
   performance,
+  overviewRange = "today",
+  onChangeOverviewRange,
   onRefreshOverview,
   onNavigate,
   onSelectTicket,
 }) {
   const { isAdmin } = useAuth();
   const [togglingAi, setTogglingAi] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   if (!overview) {
     return (
@@ -132,8 +135,25 @@ export default function OverviewView({
     { label: "Waiting Approval", value: overview.waiting_for_approval || 0, color: "#F59E0B" },
     { label: "Waiting Agent", value: overview.waiting_for_agent || 0, color: "#EF4444" },
     { label: "Needs Human", value: overview.needs_human || 0, color: "#635BFF" },
+    { label: "Waiting Customer", value: overview.waiting_for_customer || 0, color: "#0EA5E9" },
+    { label: "Open (Active)", value: overview.open_raw || 0, color: "#8B5CF6" },
+    { label: "Closed", value: overview.closed_tickets || 0, color: "#94A3B8" },
   ];
   const totalStatusCount = statusSegments.reduce((s, x) => s + x.value, 0);
+
+  const rangeLabel =
+    overviewRange === "7d"
+      ? "Last 7 Days"
+      : overviewRange === "30d"
+      ? "Last 30 Days"
+      : overviewRange === "all"
+      ? "All Time"
+      : "Today";
+  const ticketsMetric = overviewRange === "today" ? overview.tickets_today ?? 0 : overview.tickets_in_range ?? 0;
+  const aiResolvedMetric =
+    overviewRange === "today" ? overview.resolved_by_ai_today ?? 0 : overview.resolved_by_ai_in_range ?? 0;
+  const refundsMetric =
+    overviewRange === "today" ? dailyRefunded : overview.refunded_in_range_dollars ?? dailyRefunded;
 
   const actionSegments = [
     { label: "AI Independent", value: aiOwn.count || 0, color: "#10B981" },
@@ -145,17 +165,17 @@ export default function OverviewView({
 
   const kpis = [
     {
-      title: "Tickets Today",
-      value: overview.tickets_today ?? 0,
-      sub: `${overview.open_tickets ?? 0} currently open`,
+      title: `Tickets (${rangeLabel})`,
+      value: ticketsMetric,
+      sub: `${overview.open_tickets ?? 0} currently open (${overview.total_tickets ?? totalStatusCount} total)`,
       icon: Inbox,
       iconBg: "bg-indigo-50 text-[#635BFF] border-indigo-200",
       actionLabel: "View ticket directory",
       onClick: () => onNavigate("tickets"),
     },
     {
-      title: "AI Resolved",
-      value: overview.resolved_by_ai_today ?? 0,
+      title: `AI Resolved (${rangeLabel})`,
+      value: aiResolvedMetric,
       sub: `${overview.resolved_by_ai_total ?? 0} resolved all-time`,
       icon: Sparkles,
       iconBg: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -187,9 +207,9 @@ export default function OverviewView({
       onClick: () => onNavigate("live"),
     },
     {
-      title: "Automatic Refunds Today",
-      value: `$${dailyRefunded.toFixed(2)}`,
-      sub: `Single auto-refund limit $${overview.auto_refund_limit_dollars ?? 50}`,
+      title: `Auto Refunds (${rangeLabel})`,
+      value: `$${refundsMetric.toFixed(2)}`,
+      sub: `Today: $${dailyRefunded.toFixed(2)} · Limit $${overview.auto_refund_limit_dollars ?? 50}`,
       icon: DollarSign,
       iconBg: "bg-sky-50 text-sky-700 border-sky-200",
       actionLabel: "Inspect activity log",
@@ -205,13 +225,81 @@ export default function OverviewView({
           ? "bg-rose-50 text-rose-700 border-rose-200"
           : "bg-indigo-50 text-[#635BFF] border-indigo-200",
       valueColor: capPercent > 85 ? "text-rose-600" : "text-[#111827]",
-      actionLabel: "Adjust safety limits",
-      onClick: () => onNavigate("settings"),
+      actionLabel: isAdmin ? "Adjust safety limits" : "Inspect activity log",
+      onClick: () => onNavigate(isAdmin ? "settings" : "activity"),
     },
   ];
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto text-[#111827]">
+      {/* Live AI Status + Date Filter Strip (QA-008) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-[#E2E8F0] rounded-2xl px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="flex items-center gap-2.5 flex-wrap text-xs">
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold border ${
+              overview.ai_enabled
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : "bg-rose-50 text-rose-700 border-rose-200"
+            }`}
+          >
+            <span className={`h-2 w-2 rounded-full ${overview.ai_enabled ? "bg-emerald-500" : "bg-rose-500"}`} />
+            <span>AI Status: {overview.ai_enabled ? "ON" : "OFF"}</span>
+          </span>
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold border ${
+              overview.watching_mode
+                ? "bg-amber-50 text-amber-800 border-amber-200"
+                : "bg-indigo-50 text-[#635BFF] border-indigo-200"
+            }`}
+          >
+            <span>Watching Mode: {overview.watching_mode ? "ON (Suggest Only)" : "OFF (Auto)"}</span>
+          </span>
+          {overview.auto_refunds_paused && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+              Auto-Refunds Paused
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] text-xs font-semibold">
+            {[
+              { id: "today", label: "Today" },
+              { id: "7d", label: "7D" },
+              { id: "30d", label: "30D" },
+              { id: "all", label: "All" },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeOverviewRange?.(opt.id)}
+                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                  overviewRange === opt.id
+                    ? "bg-white text-[#635BFF] shadow-xs"
+                    : "text-[#64748B] hover:text-[#111827]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={async () => {
+              setRefreshing(true);
+              try {
+                await onRefreshOverview?.();
+              } finally {
+                setRefreshing(false);
+              }
+            }}
+            className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-xs font-semibold text-[#111827] cursor-pointer disabled:opacity-60"
+          >
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+      </div>
+
       {/* Emergency Banner */}
       {(!overview.ai_enabled || overview.auto_refunds_paused) && (
         <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -398,27 +486,29 @@ export default function OverviewView({
 
           <div className="mt-4 flex gap-2">
             {isAdmin && (
-              <button
-                type="button"
-                onClick={handleEmergencyToggle}
-                disabled={togglingAi}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                  overview.ai_enabled
-                    ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
-                    : "bg-emerald-600 hover:bg-emerald-700 text-white border-transparent"
-                }`}
-              >
-                <Power className="h-3.5 w-3.5" />
-                <span>{overview.ai_enabled ? "Emergency Off" : "Resume AI"}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleEmergencyToggle}
+                  disabled={togglingAi}
+                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                    overview.ai_enabled
+                      ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
+                      : "bg-emerald-600 hover:bg-emerald-700 text-white border-transparent"
+                  }`}
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  <span>{overview.ai_enabled ? "Emergency Off" : "Resume AI"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate("settings")}
+                  className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-slate-50 text-[#111827] border border-[#E2E8F0] text-xs font-semibold transition cursor-pointer"
+                >
+                  Settings
+                </button>
+              </>
             )}
-            <button
-              type="button"
-              onClick={() => onNavigate("settings")}
-              className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-slate-50 text-[#111827] border border-[#E2E8F0] text-xs font-semibold transition cursor-pointer"
-            >
-              Settings
-            </button>
           </div>
         </Card>
       </div>
@@ -508,13 +598,15 @@ export default function OverviewView({
           <Card className="p-5">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-semibold text-[#111827]">Live Support Roster</h2>
-              <button
-                type="button"
-                onClick={() => onNavigate("users")}
-                className="text-xs text-[#635BFF] hover:text-[#5248F5] font-semibold"
-              >
-                Manage
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate("users")}
+                  className="text-xs text-[#635BFF] hover:text-[#5248F5] font-semibold cursor-pointer"
+                >
+                  Manage
+                </button>
+              )}
             </div>
             <div className="space-y-2">
               {overview.available_agents?.length === 0 ? (

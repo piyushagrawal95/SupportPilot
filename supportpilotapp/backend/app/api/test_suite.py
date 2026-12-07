@@ -700,7 +700,14 @@ def run_test_suite(
     use_real_llm: bool = Query(default=False),
     _: dict = Depends(require_roles(["admin"])),
 ):
-    results = [_run_single_test(tc, use_real_llm=use_real_llm) for tc in TEST_CASES]
+    import time
+    from app.services.llm import resolve_llm_config
+
+    results = []
+    for idx, tc in enumerate(TEST_CASES):
+        if use_real_llm and idx > 0:
+            time.sleep(0.25)
+        results.append(_run_single_test(tc, use_real_llm=use_real_llm))
     total = len(results)
     passed_count = sum(1 for r in results if r["passed"])
     failed_count = total - passed_count
@@ -719,7 +726,7 @@ def run_test_suite(
 
     # Compute prompt hash and model
     prompt_hash = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:16]
-    llm_model = core_settings.llm_model or "groq/llama-3.3-70b-versatile"
+    llm_model = resolve_llm_config().get("model") or core_settings.llm_model or "openai/gpt-oss-120b"
 
     # Save to test_runs and update settings
     with pool.connection() as conn:

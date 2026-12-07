@@ -1,32 +1,56 @@
-from fastapi import APIRouter, Depends
+from typing import Literal
+from fastapi import APIRouter, Depends, Query
 from app.core.security import get_current_staff
 from app.db.pool import pool
+from app.services.actions import CAP_TZ
 
 router = APIRouter(prefix="/performance", tags=["performance"])
 
+
+def _perf_range(col: str, range_key: str) -> tuple[str, tuple]:
+    if range_key == "today":
+        return f"({col} at time zone %s)::date = (now() at time zone %s)::date", (CAP_TZ, CAP_TZ)
+    if range_key == "7d":
+        return f"{col} >= now() - interval '7 days'", ()
+    if range_key == "30d":
+        return f"{col} >= now() - interval '30 days'", ()
+    return "1=1", ()
+
+
 @router.get("")
-def get_ai_performance(_: dict = Depends(get_current_staff)):
+def get_ai_performance(
+    range_key: Literal["all", "today", "7d", "30d"] = Query(default="all", alias="range"),
+    _: dict = Depends(get_current_staff),
+):
+    a_clause, a_params = _perf_range("completed_at", range_key)
+    ap_clause, ap_params = _perf_range("created_at", range_key)
+    t_clause, t_params = _perf_range("created_at", range_key)
+
     with pool.connection() as conn:
         # 1. Actions the AI took on its own
         actions_ai_own = conn.execute(
-            "select count(*) as count, coalesce(sum(amount_cents), 0) as total_cents "
-            "from actions where executed_by = 'ai_auto' and status = 'done'"
+            f"select count(*) as count, coalesce(sum(amount_cents), 0) as total_cents "
+            f"from actions where executed_by = 'ai_auto' and status = 'done' and {a_clause}",
+            a_params,
         ).fetchone()
 
         # 2. Actions approved by humans
         actions_approved = conn.execute(
-            "select count(*) as count, coalesce(sum(amount_cents), 0) as total_cents "
-            "from approvals where status = 'approved'"
+            f"select count(*) as count, coalesce(sum(amount_cents), 0) as total_cents "
+            f"from approvals where status = 'approved' and {ap_clause}",
+            ap_params,
         ).fetchone()
 
         # 3. Actions rejected by humans
         actions_rejected = conn.execute(
-            "select count(*) as count from approvals where status = 'rejected'"
+            f"select count(*) as count from approvals where status = 'rejected' and {ap_clause}",
+            ap_params,
         ).fetchone()
 
         # 4. Spot-checked tickets flagged wrong
         flagged_wrong_count = conn.execute(
-            "select count(*) as count from tickets where flagged_wrong = true"
+            f"select count(*) as count from tickets where flagged_wrong = true and {t_clause}",
+            t_params,
         ).fetchone()["count"]
 
         # 5. Human disagreement rate:

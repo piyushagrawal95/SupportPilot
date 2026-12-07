@@ -5,8 +5,7 @@ import PasswordChecklist from "./PasswordChecklist";
 import { checkPasswordRules, PASSWORD_POLICY_MESSAGE } from "../utils/passwordRules";
 import { Spinner, LoadingNotice } from "./Spinner";
 
-const TURNSTILE_SITE_KEY =
-  import.meta.env.VITE_TURNSTILE_SITE_KEY || import.meta.env.VITE_TURNSTILE_SECRET_KEY || "";
+const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY || "";
 
 export default function AuthModal({ isOpen, onClose, initialMode = "login", recovery, onRecovered }) {
   const [mode, setMode] = useState(initialMode); // "login" | "signup" | "forgot"
@@ -15,6 +14,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [captchaToken, setCaptchaToken] = useState(null);
+  const [captchaStatus, setCaptchaStatus] = useState("loading"); // "loading" | "ready" | "expired" | "error"
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -25,6 +25,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
 
   const resetCaptcha = () => {
     setCaptchaToken(null);
+    setCaptchaStatus("loading");
     turnstileRef.current?.reset?.();
   };
 
@@ -71,6 +72,11 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
 
   async function submit(e) {
     e.preventDefault();
+    if (busy) return;
+    if (!recovery && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setMsg({ ok: false, text: "Please enter a valid email address." });
+      return;
+    }
     if (enforceStrongPassword && !passwordValid) {
       setMsg({
         ok: false,
@@ -367,21 +373,49 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
           )}
 
           {TURNSTILE_SITE_KEY && !recovery && (
-            <div className="flex justify-center pt-1">
-              <Turnstile
-                ref={turnstileRef}
-                siteKey={TURNSTILE_SITE_KEY}
-                onSuccess={(token) => setCaptchaToken(token)}
-                onExpire={() => setCaptchaToken(null)}
-                onError={() => {
-                  setCaptchaToken(null);
-                  setMsg({
-                    ok: false,
-                    text: "CAPTCHA could not load. Please verify Cloudflare Turnstile allowed hostnames include this domain.",
-                  });
-                }}
-                options={{ theme: "light" }}
-              />
+            <div className="space-y-2 pt-1">
+              <div className="flex justify-center">
+                <Turnstile
+                  ref={turnstileRef}
+                  siteKey={TURNSTILE_SITE_KEY}
+                  onSuccess={(token) => {
+                    setCaptchaToken(token);
+                    setCaptchaStatus("ready");
+                    setMsg((prev) => (prev && !prev.ok && prev.text.includes("CAPTCHA") ? null : prev));
+                  }}
+                  onExpire={() => {
+                    setCaptchaToken(null);
+                    setCaptchaStatus("expired");
+                    setMsg({
+                      ok: false,
+                      text: "Security verification expired. Please complete the CAPTCHA again.",
+                    });
+                  }}
+                  onError={() => {
+                    setCaptchaToken(null);
+                    setCaptchaStatus("error");
+                    setMsg({
+                      ok: false,
+                      text: "CAPTCHA could not load. Please verify Cloudflare Turnstile allowed hostnames include this domain.",
+                    });
+                  }}
+                  options={{ theme: "light" }}
+                />
+              </div>
+              {(captchaStatus === "error" || captchaStatus === "expired") && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMsg(null);
+                      resetCaptcha();
+                    }}
+                    className="text-xs font-semibold text-[#635BFF] hover:underline cursor-pointer"
+                  >
+                    Retry security verification
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

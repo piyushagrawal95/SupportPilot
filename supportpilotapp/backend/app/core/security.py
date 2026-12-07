@@ -89,12 +89,13 @@ def get_current_staff(
     with pool.connection() as conn:
         user = conn.execute(
             "select id, auth_user_id, email, name, role, availability, "
-            "coalesce(session_version, 1) as session_version "
+            "coalesce(session_version, 1) as session_version, "
+            "coalesce(is_active, true) as is_active "
             "from staff_users where id = %s",
             (user_id,),
         ).fetchone()
 
-    if not user:
+    if not user or not user.get("is_active", True):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account no longer exists or has been deactivated",

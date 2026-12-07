@@ -64,6 +64,12 @@ export default function ChatWidget({ session, onBillingChange }) {
     onBillingChangeRef.current = onBillingChange;
   }, [onBillingChange]);
 
+  useEffect(() => {
+    const onOpenSupport = () => setOpen(true);
+    window.addEventListener("cloudnotes_open_support", onOpenSupport);
+    return () => window.removeEventListener("cloudnotes_open_support", onOpenSupport);
+  }, []);
+
   const loadContext = async () => {
     if (!session?.access_token) {
       setChatContext(null);
@@ -457,12 +463,12 @@ export default function ChatWidget({ session, onBillingChange }) {
   ];
 
   return (
-    <div className="fixed bottom-5 right-5 z-50">
+    <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-50">
       {open && (
         <div
           role="dialog"
           aria-label="Support chat"
-          className="mb-3 flex h-[36rem] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all text-[#0F172A]"
+          className="mb-3 flex h-[min(36rem,calc(100vh-5.5rem))] w-[min(26rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all text-[#0F172A]"
         >
           {/* Branded Header */}
           <div className="bg-[#0F172A] px-4 py-3.5 text-white flex items-center justify-between gap-2">

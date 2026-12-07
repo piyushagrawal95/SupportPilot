@@ -16,11 +16,12 @@ import { LoadingState } from "../components/ui";
 export default function AIPerformanceView({ onSelectTicket }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [range, setRange] = useState("all");
 
-  const fetchPerformance = async () => {
+  const fetchPerformance = async (rKey = range) => {
     setLoading(true);
     try {
-      const res = await api.getPerformance();
+      const res = await api.getPerformance(rKey);
       setData(res);
     } catch (err) {
       console.error(err);
@@ -30,8 +31,8 @@ export default function AIPerformanceView({ onSelectTicket }) {
   };
 
   useEffect(() => {
-    fetchPerformance();
-  }, []);
+    fetchPerformance(range);
+  }, [range]);
 
   if (loading || !data) {
     return (
@@ -51,18 +52,39 @@ export default function AIPerformanceView({ onSelectTicket }) {
   return (
     <div className="p-8 space-y-8 max-w-7xl mx-auto">
       {/* Header */}
-      <div>
-        <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
-          <TrendingUp className="h-5 w-5 text-blue-600" />
-          <span>AI Governance & Trust Telemetry</span>
-        </h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Rigorous metrics measuring whether the AI can be trusted: human agreement rate, payout breakdown, and hand-off reasons.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
+            <TrendingUp className="h-5 w-5 text-blue-600" />
+            <span>AI Governance & Trust Telemetry</span>
+          </h1>
+          <p className="text-xs text-slate-500 mt-1">
+            Rigorous metrics measuring whether the AI can be trusted: human agreement rate, watching mode accuracy, payout breakdown, and hand-off reasons.
+          </p>
+        </div>
+        <div className="inline-flex bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] text-xs font-semibold">
+          {[
+            { id: "all", label: "All Time" },
+            { id: "today", label: "Today" },
+            { id: "7d", label: "7 Days" },
+            { id: "30d", label: "30 Days" },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setRange(opt.id)}
+              className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                range === opt.id ? "bg-white text-[#635BFF] shadow-xs" : "text-[#64748B] hover:text-[#111827]"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Top 4 Metrics Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+      {/* Top 5 Metrics Cards (including Watching Mode Agreement) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Metric 1: Autonomous AI Actions */}
         <div className="bg-gradient-to-br from-emerald-50/70 via-white to-white border border-emerald-100 rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between">
@@ -122,6 +144,26 @@ export default function AIPerformanceView({ onSelectTicket }) {
               {avgTimeSeconds > 60 ? `${Math.round(avgTimeSeconds / 60)}m` : `${avgTimeSeconds}s`}
             </span>
             <p className="text-xs text-slate-500 mt-0.5">from first message to resolution</p>
+          </div>
+        </div>
+
+        {/* Metric 5: Watching Mode Agreement */}
+        <div className="bg-gradient-to-br from-amber-50/70 via-white to-white border border-amber-100 rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Watching Mode</span>
+            <div className="p-2 rounded-xl bg-amber-100 text-amber-700">
+              <CheckCircle2 className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <span className="text-3xl font-black text-amber-700 font-mono">
+              {data.watching_mode?.agreement_rate_pct !== null && data.watching_mode?.agreement_rate_pct !== undefined
+                ? `${data.watching_mode.agreement_rate_pct}%`
+                : "N/A"}
+            </span>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {data.watching_mode?.agreed ?? 0} agreed / {data.watching_mode?.total_suggestions ?? 0} reviewed
+            </p>
           </div>
         </div>
       </div>

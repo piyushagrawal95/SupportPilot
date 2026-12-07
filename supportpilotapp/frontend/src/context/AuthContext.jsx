@@ -57,8 +57,8 @@ export function AuthProvider({ children }) {
     return res.user;
   };
 
-  const registerStaff = async (name, email, password) => {
-    const res = await api.registerStaff(name, email, password);
+  const registerStaff = async (name, email, password, inviteToken) => {
+    const res = await api.registerStaff(name, email, password, inviteToken);
     localStorage.setItem("last_activity_at", String(Date.now()));
     setToken(res.token);
     setUser(res.user);

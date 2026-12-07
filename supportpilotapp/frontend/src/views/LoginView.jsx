@@ -10,11 +10,14 @@ import { Spinner, LoadingState } from "../components/ui";
 
 export default function LoginView() {
   const { login, registerStaff } = useAuth();
-  const [mode, setMode] = useState("signin");
+  const initialInvite =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("invite") || "" : "";
+  const [mode, setMode] = useState(initialInvite ? "signup" : "signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [inviteToken, setInviteToken] = useState(initialInvite);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -22,7 +25,7 @@ export default function LoginView() {
   const [forgotBusy, setForgotBusy] = useState(false);
   const [forgotMsg, setForgotMsg] = useState(null);
 
-  const cloudnotesUrl = import.meta.env.VITE_CLOUDNOTES_URL || "http://localhost:5173";
+  const cloudnotesUrl = import.meta.env.VITE_CLOUDNOTES_URL || "https://cloudnotesai.vercel.app/";
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -30,6 +33,9 @@ export default function LoginView() {
     setError(null);
     try {
       if (mode === "signup") {
+        if (!inviteToken.trim()) {
+          throw new Error("An administrator-issued invitation token is required to register a staff account.");
+        }
         if (!name.trim() || name.trim().length < 2) {
           throw new Error("Please enter your full name (at least 2 characters).");
         }
@@ -41,7 +47,7 @@ export default function LoginView() {
         if (password !== confirmPassword) {
           throw new Error("Passwords do not match.");
         }
-        await registerStaff(name.trim(), email.trim(), password);
+        await registerStaff(name.trim(), email.trim(), password, inviteToken.trim());
       } else {
         await login(email, password);
       }
@@ -114,11 +120,11 @@ export default function LoginView() {
 
           <div className="mb-4">
             <h2 className="text-base font-semibold text-[#111827]">
-              {mode === "signup" ? "Create a staff agent account" : "Sign in to your account"}
+              {mode === "signup" ? "Accept staff invitation" : "Sign in to your account"}
             </h2>
             <p className="text-xs text-[#64748B] mt-0.5">
               {mode === "signup"
-                ? "New accounts start with Agent access. You can request role upgrades after signing in."
+                ? "Invite-only: Enter your admin-issued invitation token and matching work email."
                 : "Enter your registered staff email and password."}
             </p>
           </div>
@@ -130,6 +136,23 @@ export default function LoginView() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {mode === "signup" && (
+              <div>
+                <label className="block text-xs font-medium text-[#111827] mb-1.5">Invitation Token</label>
+                <div className="relative">
+                  <Shield className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
+                  <input
+                    type="text"
+                    required
+                    disabled={busy}
+                    value={inviteToken}
+                    onChange={(e) => setInviteToken(e.target.value)}
+                    placeholder="Paste invitation token from your administrator"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#635BFF] focus:bg-white transition disabled:opacity-60 font-mono"
+                  />
+                </div>
+              </div>
+            )}
             {mode === "signup" && (
               <div>
                 <label className="block text-xs font-medium text-[#111827] mb-1.5">Full Name</label>

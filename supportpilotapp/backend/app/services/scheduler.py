@@ -52,6 +52,92 @@ def _all_linked_tids(primary_tid: int, evidence: dict | None) -> list[int]:
     return tids
 
 
+def reconcile_stranded_approvals(conn, *, email_jobs: list[dict] | None = None, min_age_seconds: int = 60) -> list[dict]:
+    """Safely reconciles tickets stuck in 'waiting_for_approval' that have no pending approval row.
+    Never creates duplicate approvals and never auto-executes a refund."""
+    stranded = conn.execute(
+        """
+        select t.id, t.customer_id, t.handoff_reason, c.email as customer_email
+        from tickets t
+        left join customers c on t.customer_id = c.id
+        where t.status = 'waiting_for_approval'
+          and t.updated_at <= now() - make_interval(secs => %s)
+          and not exists (
+              select 1 from approvals a
+              where a.status = 'pending'
+                and (
+                    a.ticket_id = t.id
+                    or (a.evidence->'linked_ticket_ids') @> to_jsonb(t.id::int)
+                )
+          )
+        order by t.id asc
+        """,
+        (min_age_seconds,),
+    ).fetchall()
+
+    reconciled: list[dict] = []
+    for row in stranded:
+        tid = row["id"]
+        done_act = conn.execute(
+            "select id, type, stripe_ref from actions where ticket_id = %s and status = 'done' order by id desc limit 1",
+            (tid,),
+        ).fetchone()
+        latest_app = conn.execute(
+            """
+            select id, status, decision_reason
+            from approvals
+            where ticket_id = %s
+               or (evidence->'linked_ticket_ids') @> to_jsonb(%s::int)
+            order by id desc
+            limit 1
+            """,
+            (tid, tid),
+        ).fetchone()
+
+        if done_act and latest_app and latest_app["status"] == "approved":
+            new_status = "closed"
+            reason = "Completed action verified during approval reconciliation"
+            msg = f"Your request on ticket #{tid} has already been completed. No further approval is needed."
+            conn.execute(
+                "update tickets set status = 'closed', resolved_by = coalesce(resolved_by, 'ai_after_approval'), updated_at = now() where id = %s",
+                (tid,),
+            )
+        else:
+            new_status = "needs_human"
+            app_state = latest_app["status"] if latest_app else "missing"
+            reason = f"Approval reconciliation: no active pending approval exists (approval status: {app_state})"
+            msg = (
+                f"Your request on ticket #{tid} requires direct team review because its approval item is no longer active. "
+                "I've escalated it to our senior support queue so a team member can follow up shortly."
+            )
+            conn.execute(
+                "update tickets set status = 'needs_human', handoff_reason = %s, updated_at = now() where id = %s",
+                (reason, tid),
+            )
+
+        conn.execute("insert into messages (ticket_id, sender, content) values (%s, 'system', %s)", (tid, msg))
+        conn.execute(
+            "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'approval_reconciled', 'system', %s)",
+            (tid, Jsonb({
+                "new_status": new_status,
+                "reason": reason,
+                "latest_approval_id": latest_app["id"] if latest_app else None,
+                "latest_approval_status": latest_app["status"] if latest_app else None,
+            })),
+        )
+        if email_jobs is not None and row.get("customer_email") and new_status == "needs_human":
+            email_jobs.append({
+                "dedupe_key": f"ticket:{tid}:approval_reconciled",
+                "to_email": row["customer_email"],
+                "subject": f"Update on your support request #{tid}",
+                "text": f"{msg}\n\nTicket #{tid}\nCloudNotes Support",
+                "ticket_id": tid,
+            })
+        reconciled.append({"ticket_id": tid, "new_status": new_status, "reason": reason})
+
+    return reconciled
+
+
 def _perform_sync_checks(pool):
     """Synchronous worker running on threadpool; collects emails inside DB transaction and dispatches after release."""
     email_jobs: list[dict] = []
@@ -171,6 +257,9 @@ def _perform_sync_checks(pool):
                         "text": f"{msg}\n\nTicket #{tid}\nCloudNotes Support",
                         "ticket_id": tid,
                     })
+
+        # 2b. Reconcile any stranded waiting_for_approval tickets that have no active pending approval row
+        reconcile_stranded_approvals(conn, email_jobs=email_jobs, min_age_seconds=60)
 
         # Dynamic email resolution (NO fake hardcoded fallbacks)
         approver_emails = _resolve_approver_emails(conn)
@@ -303,14 +392,15 @@ def _perform_sync_checks(pool):
                 )
                 log.info("Ticket #%s failed-payment reminder queued for %s", tid, c_email)
 
-        # 6. Retry emails that failed (provider hiccup) or were left 'pending' by a crash.
+        # 6. Retry emails that failed (provider hiccup), were left 'pending', or got stuck in 'sending' after a crash.
         #    Attempt n waits n*2 minutes, at most 5 attempts, and only for a day.
         retry_rows = conn.execute(
             """
             select dedupe_key, ticket_id, to_email, subject, body from email_outbox
             where attempts < 5 and created_at > now() - interval '1 day'
-              and ((status = 'failed' and created_at < now() - attempts * interval '2 minutes')
-                or (status = 'pending' and created_at < now() - interval '1 minute'))
+              and ((status = 'failed' and coalesce(updated_at, created_at) < now() - attempts * interval '2 minutes')
+                or (status = 'pending' and created_at < now() - interval '1 minute')
+                or (status = 'sending' and coalesce(updated_at, created_at) < now() - interval '2 minutes'))
             order by id limit 20
             """
         ).fetchall()

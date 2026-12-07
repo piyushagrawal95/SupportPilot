@@ -39,6 +39,8 @@ export default function App() {
   // Auth Dialog state (Navbar triggered)
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState("login"); // "login" | "signup"
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [legalModal, setLegalModal] = useState(null); // "privacy" | "terms" | null
 
   // Account modal state
   const [accountOpen, setAccountOpen] = useState(false);
@@ -854,7 +856,7 @@ export default function App() {
   const charCount = currentBody.length;
 
   return (
-    <div className="min-h-screen bg-paper text-ink flex flex-col font-sans selection:bg-accent/20">
+    <div className="min-h-screen bg-paper text-ink flex flex-col font-sans selection:bg-accent/20 overflow-x-hidden">
       {/* Top Banner Notice (Optional Checkout Status) */}
       {notice && (
         <div className={`py-2.5 px-4 text-center text-xs font-semibold border-b ${toneClass} flex items-center justify-center gap-2`}>
@@ -865,13 +867,24 @@ export default function App() {
 
       {/* Navigation Bar */}
       <header className="border-b border-line bg-paper/95 backdrop-blur sticky top-0 z-40">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          {/* Brand */}
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-accent text-white flex items-center justify-center font-display font-black text-xl shadow-md shadow-accent/20">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 sm:px-6 py-3 sm:py-4">
+          {/* Brand + Mobile Menu Button */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Toggle navigation menu"
+              aria-expanded={mobileMenuOpen}
+              className="md:hidden p-1.5 rounded-lg border border-line bg-white text-ink hover:border-accent shrink-0 cursor-pointer"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d={mobileMenuOpen ? "M6 18L18 6M6 6l12 12" : "M4 6h16M4 12h16M4 18h16"} />
+              </svg>
+            </button>
+            <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl bg-accent text-white flex items-center justify-center font-display font-black text-base sm:text-xl shadow-md shadow-accent/20 shrink-0">
               C
             </div>
-            <span className="font-display text-2xl font-bold tracking-tight text-ink">CloudNotes</span>
+            <span className="font-display text-lg sm:text-2xl font-bold tracking-tight text-ink truncate">CloudNotes</span>
           </div>
 
           {/* Navigation Links */}
@@ -883,25 +896,25 @@ export default function App() {
           </nav>
 
           {/* Right Action: Auth Modal Trigger (Navbar Buttons) */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {authChecking ? (
-              <div className="flex items-center gap-2 rounded-xl border border-line bg-white px-3.5 py-1.5 text-xs font-medium text-muted">
+              <div className="flex items-center gap-2 rounded-xl border border-line bg-white px-3 py-1.5 text-xs font-medium text-muted">
                 <Spinner size="xs" className="text-accent" />
-                <span>Please wait…</span>
+                <span className="hidden sm:inline">Please wait…</span>
               </div>
             ) : session ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   onClick={() => setAccountOpen(true)}
-                  className="rounded-xl border border-line bg-white px-3.5 py-1.5 text-xs font-semibold text-ink hover:border-accent transition flex items-center gap-2 shadow-sm"
+                  className="rounded-xl border border-line bg-white px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-ink hover:border-accent transition flex items-center gap-1.5 sm:gap-2 shadow-sm max-w-[175px] sm:max-w-none"
                 >
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  <span className="max-w-[120px] truncate">{session.user.email}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent font-bold inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                  <span className="max-w-[75px] sm:max-w-[120px] truncate">{session.user.email}</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent font-bold inline-flex items-center gap-1 shrink-0">
                     {subLoading ? (
                       <>
                         <Spinner size="xs" className="text-accent" />
-                        <span>Syncing…</span>
+                        <span className="hidden sm:inline">Syncing…</span>
                       </>
                     ) : (
                       planBadgeText
@@ -910,19 +923,19 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => supabase.auth.signOut()}
-                  className="rounded-xl border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:text-rose-600 hover:bg-white transition"
+                  className="rounded-xl border border-line px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-muted hover:text-rose-600 hover:bg-white transition whitespace-nowrap"
                 >
                   Log out
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 sm:gap-2">
                 <button
                   onClick={() => {
                     setAuthMode("login");
                     setAuthOpen(true);
                   }}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-ink hover:text-accent transition"
+                  className="whitespace-nowrap shrink-0 px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-ink hover:text-accent transition cursor-pointer"
                 >
                   Sign In
                 </button>
@@ -931,27 +944,38 @@ export default function App() {
                     setAuthMode("signup");
                     setAuthOpen(true);
                   }}
-                  className="whitespace-nowrap shrink-0 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] px-3.5 sm:px-4 py-2 text-xs font-semibold text-white transition shadow-xs cursor-pointer"
+                  className="whitespace-nowrap shrink-0 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs font-semibold text-white transition shadow-xs cursor-pointer"
                 >
-                  Get Started Free
+                  <span className="sm:hidden">Get Started</span>
+                  <span className="hidden sm:inline">Get Started Free</span>
                 </button>
               </div>
             )}
           </div>
         </div>
+
+        {/* Mobile Drawer Navigation */}
+        {mobileMenuOpen && (
+          <nav aria-label="Mobile navigation" className="md:hidden border-t border-line bg-white px-4 py-3 flex flex-col gap-2 text-xs font-semibold text-ink">
+            <a href="#products" onClick={() => setMobileMenuOpen(false)} className="py-1.5 hover:text-accent">Products</a>
+            <a href="#demo" onClick={() => setMobileMenuOpen(false)} className="py-1.5 hover:text-accent">Live Workspace</a>
+            <a href="#pricing" onClick={() => setMobileMenuOpen(false)} className="py-1.5 hover:text-accent">Pricing</a>
+            <a href="#faq" onClick={() => setMobileMenuOpen(false)} className="py-1.5 hover:text-accent">FAQ</a>
+          </nav>
+        )}
       </header>
 
       {/* Main Page Content */}
-      <main className="mx-auto max-w-6xl px-6 py-12 flex-1 space-y-24">
+      <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-8 sm:py-12 pb-24 flex-1 space-y-16 sm:space-y-24 min-w-0">
         {/* Hero Section */}
-        <section className="grid gap-12 lg:grid-cols-[1.1fr_1fr] lg:items-center pt-4">
-          <div className="space-y-6">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-line bg-white text-xs font-semibold text-muted shadow-sm">
-              <span className="h-2 w-2 rounded-full bg-accent animate-pulse" />
-              <span>Next-Gen Markdown & Thought Management</span>
+        <section className="grid gap-10 lg:gap-12 lg:grid-cols-[1.1fr_1fr] lg:items-center pt-2 sm:pt-4">
+          <div className="space-y-6 min-w-0">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-line bg-white text-xs font-semibold text-muted shadow-sm max-w-full">
+              <span className="h-2 w-2 rounded-full bg-accent animate-pulse shrink-0" />
+              <span className="truncate">Next-Gen Markdown & Thought Management</span>
             </div>
 
-            <h1 className="font-display text-5xl font-bold leading-[1.08] text-ink lg:text-6xl tracking-tight">
+            <h1 className="font-display text-3xl sm:text-5xl font-bold leading-[1.08] text-ink lg:text-6xl tracking-tight break-words">
               Think clearer. Write faster. Remember everything.
             </h1>
 
@@ -1813,18 +1837,86 @@ export default function App() {
         </section>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-line py-8 bg-white/50 text-xs text-muted">
-        <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+      {/* Footer (QA-002 & QA-003) */}
+      <footer className="border-t border-line py-8 pb-24 sm:pb-10 bg-white/50 text-xs text-muted">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <div className="h-6 w-6 rounded-lg bg-accent text-white flex items-center justify-center font-display font-black text-xs">
               C
             </div>
             <span className="font-display font-bold text-ink text-sm">CloudNotes Inc.</span>
           </div>
-          <span>© 2026 CloudNotes. Distraction-free workspace for modern thinkers.</span>
+          <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-4 sm:gap-6 font-medium text-ink">
+            <a href="#pricing" className="hover:text-accent transition">Pricing</a>
+            <a href="#faq" className="hover:text-accent transition">FAQ</a>
+            <a
+              href="#support"
+              onClick={(e) => {
+                e.preventDefault();
+                window.dispatchEvent(new CustomEvent("cloudnotes_open_support"));
+              }}
+              className="hover:text-accent transition"
+            >
+              Support
+            </a>
+            <a
+              href="#privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                setLegalModal("privacy");
+              }}
+              className="hover:text-accent transition"
+            >
+              Privacy Policy
+            </a>
+            <a
+              href="#terms"
+              onClick={(e) => {
+                e.preventDefault();
+                setLegalModal("terms");
+              }}
+              className="hover:text-accent transition"
+            >
+              Terms of Service
+            </a>
+          </nav>
+          <span className="text-center">© 2026 CloudNotes. Distraction-free workspace for modern thinkers.</span>
         </div>
       </footer>
+
+      {/* Legal Policy Modal (QA-003) */}
+      {legalModal && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-line rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 text-xs text-ink">
+            <div className="flex items-center justify-between border-b border-line pb-3">
+              <h3 className="font-display text-lg font-bold">
+                {legalModal === "privacy" ? "CloudNotes Privacy Policy" : "CloudNotes Terms of Service"}
+              </h3>
+              <button type="button" onClick={() => setLegalModal(null)} className="text-muted hover:text-ink p-1 cursor-pointer">
+                ✕
+              </button>
+            </div>
+            {legalModal === "privacy" ? (
+              <div className="space-y-2.5 text-muted leading-relaxed">
+                <p>CloudNotes collects only the account email and workspace notes you explicitly create, authenticated via Supabase JWT.</p>
+                <p>Billing and subscription payments are processed securely by Stripe; card numbers are never stored on CloudNotes servers.</p>
+                <p>Support conversations are isolated strictly to your signed-in account and reviewed only by authorized SupportPilot staff. Account deletion requests are always handled by a human support specialist.</p>
+              </div>
+            ) : (
+              <div className="space-y-2.5 text-muted leading-relaxed">
+                <p>CloudNotes Pro is billed at $20/month via Stripe. Standard cancellation ends your plan at the end of the current billing period.</p>
+                <p>Refund policy: full refund within 7 days of payment; prorated unused-period refund within 8–30 days; duplicate charges refunded in full within 60 days. Refunds always return to the original payment method.</p>
+                <p>Abusive automation, unauthorized account access attempts, or payment fraud may result in human review and account suspension.</p>
+              </div>
+            )}
+            <div className="flex justify-end pt-2">
+              <button type="button" onClick={() => setLegalModal(null)} className="px-4 py-2 rounded-xl bg-accent text-white font-semibold cursor-pointer">
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Navbar Triggered Auth Modal */}
       <AuthModal

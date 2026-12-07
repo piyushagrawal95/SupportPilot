@@ -1,8 +1,11 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 import stripe
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from psycopg import OperationalError
 from app.db.pool import pool
 from app.api import (
     activity,
@@ -134,6 +137,28 @@ async def lifespan(app: FastAPI):
             );
         """)
         conn.execute("create index if not exists idx_security_alerts_status_time on security_alerts(status, created_at desc);")
+        conn.execute("alter table staff_users add column if not exists is_active boolean not null default true;")
+        conn.execute("""
+            create table if not exists staff_invitations (
+                id bigserial primary key,
+                email text not null,
+                role text not null check (role in ('agent', 'approver', 'admin', 'viewer')),
+                token_hash text not null unique,
+                invited_by bigint references staff_users(id) on delete set null,
+                expires_at timestamptz not null,
+                used_at timestamptz,
+                used_by bigint references staff_users(id) on delete set null,
+                revoked_at timestamptz,
+                created_at timestamptz not null default now()
+            );
+        """)
+        conn.execute("create index if not exists idx_staff_invitations_email on staff_invitations(lower(email), created_at desc);")
+        conn.execute("alter table email_outbox add column if not exists updated_at timestamptz not null default now();")
+        conn.execute("alter table settings add column if not exists llm_provider text not null default 'groq';")
+        conn.execute("alter table settings add column if not exists llm_model text;")
+        conn.execute("alter table settings add column if not exists llm_base_url text;")
+        conn.execute("update settings set daily_cap_cents = 50000, updated_at = now() where id = 1 and daily_cap_cents > 50000;")
+        conn.execute("update settings set auto_refund_limit_cents = 5000, updated_at = now() where id = 1 and auto_refund_limit_cents > 5000;")
     sched_task = start_background_scheduler(pool)
     yield
     stop_background_scheduler(sched_task)
@@ -149,7 +174,13 @@ app = FastAPI(title="SupportPilot AI", lifespan=lifespan)
 origins = sorted({
     o.strip().rstrip("/")
     for o in (
-        [settings.frontend_url, settings.cloudnotes_frontend_url, "https://support-pilot-theta.vercel.app"]
+        [
+            settings.frontend_url,
+            settings.cloudnotes_frontend_url,
+            "https://supportpilotai.vercel.app",
+            "https://cloudnotesai.vercel.app",
+            "https://support-pilot-theta.vercel.app",
+        ]
         + settings.cors_origins.split(",")
     )
     if o and o.strip()
@@ -162,6 +193,20 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_log = logging.getLogger(__name__)
+
+
+@app.exception_handler(OperationalError)
+async def db_error_handler(request: Request, exc: OperationalError):
+    _log.error("Database operational error on %s: %s", request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable. Please retry."})
+
+
+@app.exception_handler(Exception)
+async def unhandled_error_handler(request: Request, exc: Exception):
+    _log.exception("Unhandled error on %s", request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error. Please retry shortly."})
 
 # Core direct endpoints (external webhooks and SSE chat stream)
 app.include_router(chat.router)

@@ -1,6 +1,6 @@
 /**
  * Attaches an IntersectionObserver + MutationObserver to reveal CloudNotes sections,
- * product cards, pricing tiers, FAQs, and note cards smoothly every time the user scrolls.
+ * product cards, pricing tiers, FAQs, and note cards smoothly without leaving sections hidden.
  */
 export function initCloudNotesScrollReveal() {
   const SELECTOR =
@@ -15,14 +15,13 @@ export function initCloudNotesScrollReveal() {
           for (const entry of entries) {
             if (entry.isIntersecting) {
               entry.target.classList.add("is-visible");
-            } else {
-              entry.target.classList.remove("is-visible");
+              io.unobserve(entry.target);
             }
           }
         },
         {
-          threshold: 0.01,
-          rootMargin: "0px 0px -12px 0px",
+          threshold: 0,
+          rootMargin: "120px 0px 120px 0px",
         }
       )
     : null;
@@ -34,7 +33,7 @@ export function initCloudNotesScrollReveal() {
 
     el.classList.add("scroll-reveal");
     if (!el.style.getPropertyValue("--reveal-delay")) {
-      const delay = Math.min(indexHint, 5) * 60;
+      const delay = Math.min(indexHint, 4) * 40;
       el.style.setProperty("--reveal-delay", `${delay}ms`);
     }
 
@@ -44,6 +43,7 @@ export function initCloudNotesScrollReveal() {
     }
 
     io.observe(el);
+    setTimeout(() => el.classList.add("is-visible"), 350);
   };
 
   const scan = () => {
@@ -54,15 +54,11 @@ export function initCloudNotesScrollReveal() {
   scan();
 
   const mo = new MutationObserver((mutations) => {
-    let added = false;
     for (const m of mutations) {
       if (m.addedNodes.length > 0) {
-        added = true;
+        requestAnimationFrame(scan);
         break;
       }
-    }
-    if (added) {
-      requestAnimationFrame(scan);
     }
   });
 

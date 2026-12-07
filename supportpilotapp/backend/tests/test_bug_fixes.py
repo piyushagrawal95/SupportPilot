@@ -18,20 +18,40 @@ client = TestClient(app)
 
 # ----------------- Bug 1 & 2: Auth Registration Lockdown -----------------
 
-def test_register_staff_creates_agent_only_and_enforces_strong_password(mocker):
-    # Weak password rejected
+def test_register_staff_requires_invite_and_blocks_anonymous_signup(mocker):
+    import hashlib
+    # Anonymous signup without invitation token is rejected (403)
+    res_anon = client.post("/api/auth/register-staff", json={
+        "name": "Attacker",
+        "email": "attacker@evil.example",
+        "password": "Password@123",
+    })
+    assert res_anon.status_code == 403
+
+    # Weak password with invite token is rejected (400)
     res_weak = client.post("/api/auth/register-staff", json={
         "name": "New Agent",
         "email": "agent1@cloudnotes.com",
         "password": "password123",
+        "invite_token": "valid-token-example-1234567890",
     })
     assert res_weak.status_code == 400
 
-    # Valid signup forces role='agent' regardless of extra payload fields
+    # Valid single-use invite assigns role strictly from DB invitation, ignoring payload role='admin'
+    raw_tok = "invite-secret-token-1234567890"
     mock_conn = MagicMock()
     mock_conn.execute.return_value.fetchone.side_effect = [
-        None,
+        {
+            "id": 10,
+            "email": "agent1@cloudnotes.com",
+            "role": "agent",
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=24),
+            "used_at": None,
+            "revoked_at": None,
+        },
+        None,  # no existing staff_users row
         {"id": 25, "auth_user_id": "22222222-2222-2222-2222-222222222222"},
+        {"id": 10},  # atomic claim succeeded
     ]
     mock_pool = MagicMock()
     mock_pool.connection.return_value.__enter__.return_value = mock_conn
@@ -41,11 +61,60 @@ def test_register_staff_creates_agent_only_and_enforces_strong_password(mocker):
         "name": "New Agent",
         "email": "agent1@cloudnotes.com",
         "password": "Password@123",
+        "invite_token": raw_tok,
         "role": "admin",
     })
     assert res.status_code == 200
     assert res.json()["user"]["role"] == "agent"
     assert res.json()["token"]
+
+    # Expired, reused, and fake invites are all rejected with 403
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        None,  # fake token
+        {
+            "id": 11,
+            "email": "agent1@cloudnotes.com",
+            "role": "agent",
+            "expires_at": datetime.now(timezone.utc) - timedelta(hours=1),
+            "used_at": None,
+            "revoked_at": None,
+        },
+        {
+            "id": 12,
+            "email": "agent1@cloudnotes.com",
+            "role": "agent",
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=12),
+            "used_at": datetime.now(timezone.utc) - timedelta(minutes=5),
+            "revoked_at": None,
+        },
+    ]
+    for bad_tok in ("fake-token", "expired-token", "used-token"):
+        r_bad = client.post("/api/auth/register-staff", json={
+            "name": "New Agent",
+            "email": "agent1@cloudnotes.com",
+            "password": "Password@123",
+            "invite_token": bad_tok,
+        })
+        assert r_bad.status_code == 403
+
+
+def test_staff_invitations_require_admin_role(mocker):
+    agent_token = create_access_token({"id": 3, "email": "yash@cloudnotes.com", "role": "agent"})
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = {
+        "id": 3, "auth_user_id": "u", "email": "yash@cloudnotes.com",
+        "name": "Yash", "role": "agent", "availability": "away", "is_active": True,
+    }
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.core.security.pool", mock_pool)
+
+    res = client.post(
+        "/api/users/invitations",
+        headers={"Authorization": f"Bearer {agent_token}"},
+        json={"email": "new@cloudnotes.com", "role": "admin"},
+    )
+    assert res.status_code == 403
 
 
 def test_register_admin_blocked_when_admin_exists(mocker):

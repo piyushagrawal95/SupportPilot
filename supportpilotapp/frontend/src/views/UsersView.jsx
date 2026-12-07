@@ -38,11 +38,23 @@ export default function UsersView() {
   const [newRole, setNewRole] = useState("agent");
   const [newPassword, setNewPassword] = useState("");
 
+  // Staff invitation modal state (QA-014)
+  const [invitations, setInvitations] = useState([]);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("agent");
+  const [createdInviteUrl, setCreatedInviteUrl] = useState("");
+
   const loadData = async (query = "") => {
     setLoading(true);
     try {
-      const res = await api.getUsersOverview(query);
+      const [res, invRes] = await Promise.all([
+        api.getUsersOverview(query),
+        api.getStaffInvitations().catch(() => ({ invitations: [] })),
+      ]);
       setData(res);
+      setInvitations(invRes.invitations || []);
     } catch (err) {
       setMsg({ type: "error", text: err.message || "Failed to load users data" });
     } finally {
@@ -128,6 +140,37 @@ export default function UsersView() {
     }
   };
 
+  const handleCreateInvitation = async (e) => {
+    e.preventDefault();
+    if (inviting) return;
+    setInviting(true);
+    setCreatedInviteUrl("");
+    try {
+      const res = await api.createStaffInvitation(inviteEmail.trim(), inviteRole, 48);
+      setCreatedInviteUrl(res.invite_url || "");
+      setMsg({ type: "success", text: `Single-use ${inviteRole} invitation created for ${inviteEmail.trim()}.` });
+      setInviteEmail("");
+      await loadData(search);
+    } catch (err) {
+      setMsg({ type: "error", text: err.message || "Could not create staff invitation" });
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  const handleRevokeInvitation = async (invId) => {
+    setBusyAction(`rev-${invId}`);
+    try {
+      await api.revokeStaffInvitation(invId);
+      setMsg({ type: "success", text: "Invitation revoked." });
+      await loadData(search);
+    } catch (err) {
+      setMsg({ type: "error", text: err.message || "Could not revoke invitation" });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-5">
       {/* Header */}
@@ -150,8 +193,18 @@ export default function UsersView() {
             <RefreshCw className="h-4 w-4" />
           </button>
           <button
+            onClick={() => {
+              setCreatedInviteUrl("");
+              setInviteModalOpen(true);
+            }}
+            className="px-3.5 py-2 rounded-xl bg-white border border-[#E2E8F0] hover:bg-slate-50 font-semibold text-[#111827] text-xs flex items-center gap-1.5 transition shadow-sm cursor-pointer"
+          >
+            <Shield className="h-4 w-4 text-[#635BFF]" />
+            <span>Invite Staff</span>
+          </button>
+          <button
             onClick={() => setAddModalOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-gradient-to-r bg-[#635BFF] hover:bg-[#5248F5] font-semibold text-white text-xs flex items-center gap-1.5 transition shadow-sm"
+            className="px-3.5 py-2 rounded-xl bg-gradient-to-r bg-[#635BFF] hover:bg-[#5248F5] font-semibold text-white text-xs flex items-center gap-1.5 transition shadow-sm cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             <span>Add Staff Member</span>
@@ -174,13 +227,23 @@ export default function UsersView() {
         </div>
       )}
 
-      {/* Pending Role Upgrade Requests Alert */}
-      {data.role_requests && data.role_requests.length > 0 && (
-        <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-4 space-y-3">
-          <div className="flex items-center gap-2 text-amber-800 font-semibold text-xs uppercase tracking-wider">
-            <AlertCircle className="h-4 w-4 text-amber-600" />
-            <span>Pending Staff Role Upgrade Requests ({data.role_requests.length})</span>
+      {/* Pending Role Upgrade Requests Section (Always Visible - QA-013) */}
+      <div className={`border rounded-2xl p-4 space-y-3 ${
+        data.role_requests && data.role_requests.length > 0
+          ? "bg-amber-50/90 border-amber-200"
+          : "bg-white border-[#E2E8F0]"
+      }`}>
+        <div className="flex items-center justify-between gap-2">
+          <div className={`flex items-center gap-2 font-semibold text-xs uppercase tracking-wider ${
+            data.role_requests && data.role_requests.length > 0 ? "text-amber-800" : "text-[#64748B]"
+          }`}>
+            <AlertCircle className={`h-4 w-4 ${data.role_requests && data.role_requests.length > 0 ? "text-amber-600" : "text-[#64748B]"}`} />
+            <span>Pending Staff Role Upgrade Requests ({data.role_requests?.length || 0})</span>
           </div>
+        </div>
+        {!data.role_requests || data.role_requests.length === 0 ? (
+          <p className="text-xs text-[#64748B]">No pending staff role upgrade requests.</p>
+        ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {data.role_requests.map((req) => (
               <div
@@ -223,8 +286,8 @@ export default function UsersView() {
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Tabs */}
       <div className="flex bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] max-w-md text-xs font-semibold">
@@ -479,6 +542,96 @@ export default function UsersView() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Invite Staff Modal (QA-014) */}
+      {inviteModalOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-[9999] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-lg w-full p-6 shadow-2xl text-[#111827] space-y-4">
+              <div>
+                <h3 className="text-base font-bold text-[#111827]">Invite Staff Member</h3>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Issues a single-use, 48-hour expiring invitation link bound to the target email and role.
+                </p>
+              </div>
+              <form onSubmit={handleCreateInvitation} className="space-y-3 text-xs">
+                <div>
+                  <label className="block text-[#111827] font-medium mb-1">Work Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="staff@cloudnotes.com"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#111827] font-medium mb-1">Assigned Role</label>
+                  <select
+                    value={inviteRole}
+                    onChange={(e) => setInviteRole(e.target.value)}
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
+                  >
+                    <option value="agent">Support Agent</option>
+                    <option value="approver">Finance Approver</option>
+                    <option value="viewer">Viewer (Compliance Audit)</option>
+                    <option value="admin">Administrator</option>
+                  </select>
+                </div>
+                {createdInviteUrl && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
+                    <div className="font-semibold">Single-Use Invitation Link Generated:</div>
+                    <div className="font-mono text-[11px] break-all select-all">{createdInviteUrl}</div>
+                  </div>
+                )}
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setInviteModalOpen(false)}
+                    className="px-4 py-2 rounded-xl text-[#64748B] hover:text-[#111827] cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={inviting}
+                    className="px-4 py-2 bg-[#635BFF] hover:bg-[#5248F5] rounded-xl font-semibold text-white cursor-pointer disabled:opacity-60"
+                  >
+                    {inviting ? "Creating…" : "Send Invitation"}
+                  </button>
+                </div>
+              </form>
+              {invitations.length > 0 && (
+                <div className="border-t border-[#E2E8F0] pt-3 max-h-44 overflow-y-auto space-y-2 text-xs">
+                  <div className="font-semibold text-[#64748B] uppercase text-[10px]">Recent Invitations</div>
+                  {invitations.slice(0, 8).map((inv) => {
+                    const st = inv.used_at ? "Used" : inv.revoked_at ? "Revoked" : new Date(inv.expires_at) < new Date() ? "Expired" : "Active";
+                    return (
+                      <div key={inv.id} className="flex items-center justify-between gap-2 bg-[#F8FAFC] px-3 py-2 rounded-lg border border-[#E2E8F0]">
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">{inv.email} <span className="uppercase text-[10px] text-[#635BFF]">({inv.role})</span></div>
+                          <div className="text-[11px] text-[#64748B]">Status: {st}</div>
+                        </div>
+                        {st === "Active" && (
+                          <button
+                            type="button"
+                            disabled={busyAction === `rev-${inv.id}`}
+                            onClick={() => handleRevokeInvitation(inv.id)}
+                            className="px-2.5 py-1 rounded-lg text-rose-600 hover:bg-rose-50 border border-rose-200 font-semibold cursor-pointer"
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>,
           document.body
