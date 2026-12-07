@@ -5,7 +5,10 @@ const EVENTS = ["mousemove", "mousedown", "keydown", "scroll", "touchstart", "cl
 
 export function useIdleLogout(enabled, onLogout, idleMs = 60 * 60 * 1000) {
   const logoutRef = useRef(onLogout);
-  logoutRef.current = onLogout;
+
+  useEffect(() => {
+    logoutRef.current = onLogout;
+  }, [onLogout]);
 
   useEffect(() => {
     if (!enabled) return;

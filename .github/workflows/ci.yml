@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "hardening/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  cloudnotes-backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudnotes/backend
+    env:
+      SUPABASE_URL: https://example.supabase.co
+      SUPABASE_ANON_KEY: ci-anon-key
+      DATABASE_URL: postgresql://user:pass@localhost:5432/cloudnotes_test
+      STRIPE_SECRET_KEY: sk_test_ci_dummy_key
+      STRIPE_PRICE_ID: price_ci_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-mock anyio
+      - run: pytest -v
+
+  supportpilot-backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: supportpilotapp/backend
+    env:
+      DATABASE_URL: postgresql://user:pass@localhost:5432/supportpilot_test
+      STRIPE_SECRET_KEY: sk_test_ci_dummy_key
+      STRIPE_WEBHOOK_SECRET: whsec_ci_dummy_secret
+      INTERNAL_API_KEY: ci-internal-api-key
+      JWT_SECRET: ci-jwt-secret-key-at-least-32-bytes-long
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - run: pytest -v
+
+  cloudnotes-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudnotes/frontend
+    env:
+      VITE_SUPABASE_URL: https://example.supabase.co
+      VITE_SUPABASE_ANON_KEY: ci-anon-key
+      VITE_API_URL: https://example.onrender.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: cloudnotes/frontend/package-lock.json
+      - run: npm ci
+      - run: node --test src/utils/subscriptionStatus.test.js
+      - run: npm run lint
+      - run: npm run build
+
+  supportpilot-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: supportpilotapp/frontend
+    env:
+      VITE_API_URL: https://example.onrender.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: supportpilotapp/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build

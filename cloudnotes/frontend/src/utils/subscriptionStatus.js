@@ -18,10 +18,9 @@ export async function fetchSubscriptionWithRetry({
   for (let attempt = 0; attempt <= delaysMs.length; attempt += 1) {
     if (isCancelled()) return { cancelled: true };
 
-    let status = 0;
     try {
       const res = await fetcher();
-      status = res?.status || 0;
+      const status = res?.status || 0;
 
       if (status === 401) {
         return { unauthorized: true };

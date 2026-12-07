@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { supabase } from "./supabase";
 import AuthModal from "./components/AuthModal";
 import ChatWidget from "./components/ChatWidget";
@@ -38,7 +38,9 @@ export default function App() {
   const [notice, setNotice] = useState(readCheckoutNotice);
 
   // Auth Dialog state (Navbar triggered)
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("billing") === "update"
+  );
   const [authMode, setAuthMode] = useState("login"); // "login" | "signup"
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [legalModal, setLegalModal] = useState(null); // "privacy" | "terms" | null
@@ -146,21 +148,22 @@ export default function App() {
         wasLoggedOutRef.current = false;
       }
       setSession(s);
+      if (!s) {
+        setNotes([]);
+        setSelectedNoteId(null);
+        setPlanInfo({ pro: false, limit: 10, count: 0 });
+      }
       if (event === "PASSWORD_RECOVERY") {
         setRecovery(true);
         setAuthOpen(true);
       }
     });
 
-    const p = new URLSearchParams(window.location.search);
-    if (p.get("billing") === "update") {
-      setAuthOpen(true);
-    }
     return () => data.subscription.unsubscribe();
   }, []);
 
   // Fetch real subscription status from backend with cold-start retries
-  const refreshSubscription = async (activeSession = session, forceRefresh = false) => {
+  const refreshSubscription = useCallback(async (activeSession, forceRefresh = false) => {
     const reqId = ++subRequestRef.current;
     if (!activeSession) {
       setSubLoading(false);
@@ -219,12 +222,20 @@ export default function App() {
       );
     }
     setSubLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
     const checkoutParam = new URLSearchParams(window.location.search).get("checkout");
-    refreshSubscription(session, checkoutParam === "success");
-  }, [session]);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        refreshSubscription(session, checkoutParam === "success");
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [session, refreshSubscription]);
 
   const cancelEndDate =
     subscription.cancel_at_period_end && subscription.current_period_end
@@ -244,15 +255,10 @@ export default function App() {
 
   // Fetch user notes (Bug 9, 11)
   useEffect(() => {
-    if (!session) {
-      setNotes([]);
-      setSelectedNoteId(null);
-      setPlanInfo({ pro: false, limit: 10, count: 0 });
-      return;
-    }
-    setNotesLoading(true);
+    if (!session) return;
     const qParam = searchQuery.trim() ? `?q=${encodeURIComponent(searchQuery.trim())}` : "";
     const timer = setTimeout(() => {
+      setNotesLoading(true);
       fetchWithTimeout(`${API}/notes${qParam}`, {
         headers: { Authorization: `Bearer ${session.access_token}` },
       })
@@ -723,7 +729,7 @@ export default function App() {
       });
       const data = await res.json();
       if (res.ok) {
-        window.location.href = data.url;
+        window.location.assign(data.url);
         return;
       }
       setNotice({ tone: "warn", text: data.detail || "Could not initiate checkout. Please try again." });
@@ -1968,13 +1974,16 @@ export default function App() {
       )}
 
       {/* Navbar Triggered Auth Modal */}
-      <AuthModal
-        isOpen={authOpen}
-        onClose={() => setAuthOpen(false)}
-        initialMode={authMode}
-        recovery={recovery}
-        onRecovered={() => setRecovery(false)}
-      />
+      {authOpen && (
+        <AuthModal
+          key={`${authMode}-${recovery}`}
+          isOpen={authOpen}
+          onClose={() => setAuthOpen(false)}
+          initialMode={authMode}
+          recovery={recovery}
+          onRecovered={() => setRecovery(false)}
+        />
+      )}
 
       {/* Account Details Modal (Bug 27 fix) */}
       {accountOpen && session && (
@@ -2242,7 +2251,11 @@ export default function App() {
       )}
 
       {/* Floating Support Chat Widget in Corner */}
-      <ChatWidget session={session} onBillingChange={() => refreshSubscription(session, true)} />
+      <ChatWidget
+        key={session?.user?.id || "guest"}
+        session={session}
+        onBillingChange={() => refreshSubscription(session, true)}
+      />
     </div>
   );
 }

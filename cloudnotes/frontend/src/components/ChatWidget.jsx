@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Spinner, LoadingNotice } from "./Spinner";
 
 const API = import.meta.env.VITE_API_URL;
@@ -65,19 +65,23 @@ export default function ChatWidget({ session, onBillingChange }) {
   }, [onBillingChange]);
 
   useEffect(() => {
-    const onOpenSupport = () => setOpen(true);
+    const onOpenSupport = () => {
+      setOpen(true);
+      setUnreadCount(0);
+    };
     window.addEventListener("cloudnotes_open_support", onOpenSupport);
     return () => window.removeEventListener("cloudnotes_open_support", onOpenSupport);
   }, []);
 
-  const loadContext = async () => {
-    if (!session?.access_token) {
+  const accessToken = session?.access_token || "";
+  const loadContext = useCallback(async () => {
+    if (!accessToken) {
       setChatContext(null);
       return;
     }
     try {
       const res = await fetch(`${API}/chat/context`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
+        headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (res.ok) {
         const data = await res.json();
@@ -86,17 +90,25 @@ export default function ChatWidget({ session, onBillingChange }) {
     } catch {
       // Ignore silent background context refresh errors
     }
-  };
+  }, [accessToken]);
 
   useEffect(() => {
-    if (open && session?.access_token) {
-      loadContext();
-    }
-  }, [open, session?.access_token]);
+    if (!open || !accessToken) return;
+    let cancelled = false;
+    (async () => {
+      await Promise.resolve();
+      if (!cancelled) {
+        await loadContext();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, accessToken, loadContext]);
 
   const storageKey = session?.user?.id ? `cloudnotes_active_ticket_${session.user.id}` : null;
 
-  const persistTicketId = (tid) => {
+  const persistTicketId = useCallback((tid) => {
     setTicketId(tid);
     if (!storageKey) return;
     if (tid) {
@@ -105,31 +117,15 @@ export default function ChatWidget({ session, onBillingChange }) {
     } else {
       localStorage.removeItem(storageKey);
     }
-  };
+  }, [storageKey]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages, open]);
 
-  // Reset unread count when chat is opened
+  // Login / refresh par active ticket & history restore karo (key prop handles reset on logout/user switch)
   useEffect(() => {
-    if (open) {
-      setUnreadCount(0);
-    }
-  }, [open]);
-
-  // Logout ho jaye to chat saaf; login / refresh par active ticket & history restore karo
-  // (jab tak user ne sign-out karke dubara sign-in na kiya ho)
-  useEffect(() => {
-    if (!session) {
-      restoredForUserRef.current = null;
-      setOpen(false);
-      setTicketId(null);
-      setMessages([GREETING]);
-      setLastMsgId(0);
-      setUnreadCount(0);
-      return;
-    }
+    if (!session) return;
 
     const uid = session.user?.id;
     if (!uid || restoredForUserRef.current === uid) return;
@@ -137,10 +133,12 @@ export default function ChatWidget({ session, onBillingChange }) {
 
     if (localStorage.getItem("cloudnotes_fresh_chat_on_login") === "1") {
       localStorage.removeItem(`cloudnotes_active_ticket_${uid}`);
-      setTicketId(null);
-      setMessages([GREETING]);
-      setLastMsgId(0);
-      setUnreadCount(0);
+      Promise.resolve().then(() => {
+        setTicketId(null);
+        setMessages([GREETING]);
+        setLastMsgId(0);
+        setUnreadCount(0);
+      });
       return;
     }
 
@@ -226,7 +224,7 @@ export default function ChatWidget({ session, onBillingChange }) {
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, persistTicketId]);
 
   // Polling for live human agent / approval / system updates
   useEffect(() => {
@@ -823,7 +821,13 @@ export default function ChatWidget({ session, onBillingChange }) {
 
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setOpen((o) => {
+            const next = !o;
+            if (next) setUnreadCount(0);
+            return next;
+          });
+        }}
         aria-expanded={open}
         className="ml-auto relative flex items-center gap-2.5 rounded-full bg-[#635BFF] hover:bg-[#5248F5] px-5 py-3 text-xs font-semibold text-white shadow-lg shadow-[#635BFF]/25 transition-all hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
       >

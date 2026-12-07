@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useRef } from "react";
 import { Turnstile } from "@marsidev/react-turnstile";
 import { supabase } from "../supabase";
 import PasswordChecklist from "./PasswordChecklist";
@@ -28,16 +28,6 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
     setCaptchaStatus("loading");
     turnstileRef.current?.reset?.();
   };
-
-  useEffect(() => {
-    setMode(initialMode);
-    setMsg(null);
-    resetCaptcha();
-  }, [initialMode, isOpen]);
-
-  useEffect(() => {
-    resetCaptcha();
-  }, [mode]);
 
   if (!isOpen) return null;
 
@@ -203,6 +193,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
               onClick={() => {
                 setMode("login");
                 setMsg(null);
+                resetCaptcha();
               }}
               className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
                 mode === "login" ? "bg-white text-[#0F172A] shadow-xs" : "text-[#64748B] hover:text-[#0F172A]"
@@ -215,6 +206,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
               onClick={() => {
                 setMode("signup");
                 setMsg(null);
+                resetCaptcha();
               }}
               className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
                 mode === "signup" ? "bg-white text-[#0F172A] shadow-xs" : "text-[#64748B] hover:text-[#0F172A]"
@@ -317,6 +309,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
                     onClick={() => {
                       setMode("forgot");
                       setMsg(null);
+                      resetCaptcha();
                     }}
                     className="text-xs text-[#635BFF] hover:underline font-medium cursor-pointer"
                   >
@@ -466,6 +459,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
               onClick={() => {
                 setMode("login");
                 setMsg(null);
+                resetCaptcha();
               }}
               className="text-xs text-[#64748B] hover:text-[#0F172A] font-medium underline cursor-pointer"
             >
