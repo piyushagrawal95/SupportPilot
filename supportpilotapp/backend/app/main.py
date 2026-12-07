@@ -199,6 +199,16 @@ async def lifespan(app: FastAPI):
         conn.execute("update settings set auto_refund_limit_cents = 5000, updated_at = now() where id = 1 and auto_refund_limit_cents > 5000;")
         conn.execute("alter table messages add column if not exists sender_name text;")
         conn.execute("alter table messages add column if not exists sender_staff_id bigint references staff_users(id) on delete set null;")
+        conn.execute("""
+            create table if not exists password_reset_attempts (
+                id bigserial primary key,
+                email text not null,
+                ip_address text not null,
+                created_at timestamptz not null default now()
+            );
+        """)
+        conn.execute("create index if not exists idx_password_reset_attempts_email_time on password_reset_attempts (email, created_at desc);")
+        conn.execute("create index if not exists idx_password_reset_attempts_ip_time on password_reset_attempts (ip_address, created_at desc);")
     sched_task = start_background_scheduler(pool)
     yield
     stop_background_scheduler(sched_task)

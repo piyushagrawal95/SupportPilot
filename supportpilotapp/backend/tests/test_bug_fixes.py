@@ -415,3 +415,43 @@ def test_tests_run_requires_admin_role(mocker):
     res = client.get("/api/tests/run", headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 403
     assert "admin" in res.json()["detail"].lower()
+
+
+def test_forgot_password_rate_limited_in_db_by_email_and_ip(mocker):
+    from app.api import auth as auth_api
+
+    assert not hasattr(auth_api, "_RESET_REQUESTS")
+
+    # 1) Email limit reached in DB (>= 3) -> returns generic message without sending email
+    conn_email = MagicMock()
+    conn_email.execute.return_value.fetchone.return_value = {"email_cnt": 3, "ip_cnt": 3}
+    pool_email = MagicMock()
+    pool_email.connection.return_value.__enter__.return_value = conn_email
+    mocker.patch("app.api.auth.pool", pool_email)
+    send_mock = mocker.patch("app.api.auth.emailer.send_once")
+
+    r1 = client.post(
+        "/api/auth/forgot-password",
+        json={"email": "piyush@cloudnotes.com"},
+        headers={"X-Forwarded-For": "203.0.113.10"},
+    )
+    assert r1.status_code == 200
+    assert "if this email is registered" in r1.json()["message"].lower()
+    assert send_mock.call_count == 0
+    assert not any("update staff_users set reset_token_hash" in c.args[0].lower() for c in conn_email.execute.call_args_list)
+
+    # 2) IP limit reached in DB (>= 10) for a different email -> also throttled generically
+    conn_ip = MagicMock()
+    conn_ip.execute.return_value.fetchone.return_value = {"email_cnt": 0, "ip_cnt": 10}
+    pool_ip = MagicMock()
+    pool_ip.connection.return_value.__enter__.return_value = conn_ip
+    mocker.patch("app.api.auth.pool", pool_ip)
+
+    r2 = client.post(
+        "/api/auth/forgot-password",
+        json={"email": "other@cloudnotes.com"},
+        headers={"X-Forwarded-For": "203.0.113.10"},
+    )
+    assert r2.status_code == 200
+    assert "if this email is registered" in r2.json()["message"].lower()
+    assert send_mock.call_count == 0

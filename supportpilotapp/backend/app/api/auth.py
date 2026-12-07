@@ -29,11 +29,21 @@ PBKDF2_ITERATIONS = 600000
 
 _LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
 _LOGIN_LOCK = threading.Lock()
-_RESET_REQUESTS: dict[str, list[float]] = defaultdict(list)
 _RESET_MAX = 3
+_RESET_IP_MAX = 10
 _RESET_WINDOW_SECONDS = 900
 _MAX_LOGIN_ATTEMPTS = 5
+_MAX_LOGIN_IP_ATTEMPTS = 20
 _LOGIN_WINDOW_SECONDS = 300  # 5 minutes lockout window
+
+
+def _client_ip(request: Request | None) -> str:
+    if request is None:
+        return "unknown"
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if xff:
+        return xff[:128]
+    return request.client.host if request.client else "unknown"
 
 
 class LoginRequest(BaseModel):
@@ -170,19 +180,26 @@ def _clear_auth_cookies(response: Response | None) -> None:
     response.delete_cookie("sp_refresh", path="/api/auth")
 
 
-def _check_login_rate_limit(rate_key: str) -> None:
+def _check_login_rate_limit(rate_key: str, client_ip: str = "unknown") -> None:
     now_ts = time.time()
     try:
         with pool.connection() as conn:
             row = conn.execute(
                 """
-                select count(*) as cnt from login_attempts
-                where rate_key = %s and success = false
+                select
+                    count(*) filter (where rate_key = %s) as key_cnt,
+                    count(*) filter (where ip_address = %s) as ip_cnt
+                from login_attempts
+                where success = false
                   and created_at > now() - make_interval(secs => %s)
+                  and (rate_key = %s or ip_address = %s)
                 """,
-                (rate_key, _LOGIN_WINDOW_SECONDS),
+                (rate_key, client_ip, _LOGIN_WINDOW_SECONDS, rate_key, client_ip),
             ).fetchone()
-            if row and row["cnt"] >= _MAX_LOGIN_ATTEMPTS:
+            if row and (
+                int(row.get("key_cnt") or 0) >= _MAX_LOGIN_ATTEMPTS
+                or int(row.get("ip_cnt") or 0) >= _MAX_LOGIN_IP_ATTEMPTS
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail="Too many failed login attempts. Please wait 5 minutes before trying again.",
@@ -289,10 +306,10 @@ def _issue_session(conn, user: dict, request: Request | None, response: Response
 @router.post("/login")
 def login(req: LoginRequest, request: Request, response: Response):
     email = req.email.strip().lower()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
     rate_key = f"{email}:{client_ip}"
 
-    _check_login_rate_limit(rate_key)
+    _check_login_rate_limit(rate_key, client_ip)
 
     with pool.connection() as conn:
         user = conn.execute(
@@ -783,27 +800,36 @@ def set_availability(req: AvailabilityRequest, current_user: dict = Depends(get_
 
 
 @router.post("/forgot-password")
-def forgot_password(req: ForgotPasswordRequest):
+def forgot_password(req: ForgotPasswordRequest, request: Request):
     email = req.email.strip().lower()
+    client_ip = _client_ip(request)
     generic = {"ok": True, "message": "If this email is registered, a password reset link has been dispatched."}
-
-    now_ts = time.time()
-    with _LOGIN_LOCK:
-        if len(_RESET_REQUESTS) > 5000:
-            _RESET_REQUESTS.clear()
-        recent = [t for t in _RESET_REQUESTS[email] if now_ts - t < _RESET_WINDOW_SECONDS]
-        throttled = len(recent) >= _RESET_MAX
-        if not throttled:
-            recent.append(now_ts)
-        _RESET_REQUESTS[email] = recent
-    if throttled:
-        return generic
 
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     email_job = None
 
     with pool.connection() as conn:
+        counts = conn.execute(
+            """
+            select
+                count(*) filter (where email = %s) as email_cnt,
+                count(*) filter (where ip_address = %s) as ip_cnt
+            from password_reset_attempts
+            where created_at > now() - make_interval(secs => %s)
+              and (email = %s or ip_address = %s)
+            """,
+            (email, client_ip, _RESET_WINDOW_SECONDS, email, client_ip),
+        ).fetchone()
+        conn.execute(
+            "insert into password_reset_attempts (email, ip_address) values (%s, %s)",
+            (email, client_ip),
+        )
+        email_cnt = int((counts or {}).get("email_cnt") or 0)
+        ip_cnt = int((counts or {}).get("ip_cnt") or 0)
+        if email_cnt >= _RESET_MAX or ip_cnt >= _RESET_IP_MAX:
+            return generic
+
         user = conn.execute("select id, email, name from staff_users where lower(email) = %s", (email,)).fetchone()
         if user:
             conn.execute(
