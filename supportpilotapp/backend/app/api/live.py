@@ -35,17 +35,41 @@ def get_my_active_chats(current_user: dict = Depends(require_roles(["agent", "ad
         rows = conn.execute(
             """
             select t.id, t.status, t.handoff_reason, t.use_case, t.created_at, t.updated_at,
+                   t.assigned_agent_id, su.name as agent_name,
                    c.email as customer_email,
                    (select content from messages where ticket_id = t.id and sender = 'customer' order by id desc limit 1) as customer_query,
                    (select id from messages where ticket_id = t.id and sender = 'customer' order by id desc limit 1) as last_customer_msg_id
             from tickets t
             left join customers c on t.customer_id = c.id
+            left join staff_users su on t.assigned_agent_id = su.id
             where t.assigned_agent_id = %s
               and t.source = 'chat'
               and t.status not in ('resolved_by_ai', 'closed')
             order by t.updated_at desc, t.id desc
             """,
             (current_user["id"],),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+@router.get("/all")
+def get_all_active_chats(_: dict = Depends(require_roles(["admin", "viewer"]))):
+    """Returns all active chat tickets across all agents for admin/viewer visibility."""
+    with pool.connection() as conn:
+        rows = conn.execute(
+            """
+            select t.id, t.status, t.handoff_reason, t.use_case, t.created_at, t.updated_at,
+                   t.assigned_agent_id, su.name as agent_name,
+                   c.email as customer_email,
+                   extract(epoch from (now() - t.updated_at))::int as seconds_waiting
+            from tickets t
+            left join customers c on t.customer_id = c.id
+            left join staff_users su on t.assigned_agent_id = su.id
+            where t.source = 'chat'
+              and t.status not in ('resolved_by_ai', 'closed')
+              and (t.assigned_agent_id is not null or t.status in ('waiting_for_agent', 'open'))
+            order by t.updated_at desc, t.id desc
+            """
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -162,7 +186,7 @@ def get_live_messages(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="customer_ref is required for internal requests")
 
         rows = conn.execute(
-            "select id, sender, content, created_at from messages "
+            "select id, sender, sender_name, sender_staff_id, content, created_at from messages "
             "where ticket_id = %s and id > %s order by id asc",
             (ticket_id, after_id),
         ).fetchall()
@@ -197,10 +221,11 @@ def send_live_agent_message(
                 detail="You cannot message a chat assigned to another agent",
             )
 
-        # Insert agent message
+        # Insert agent message with explicit sender attribution
         msg_id = conn.execute(
-            "insert into messages (ticket_id, sender, content) values (%s, 'agent', %s) returning id",
-            (ticket_id, body.message),
+            "insert into messages (ticket_id, sender, sender_name, sender_staff_id, content) "
+            "values (%s, 'agent', %s, %s, %s) returning id",
+            (ticket_id, agent_name, agent_id, body.message),
         ).fetchone()["id"]
 
         conn.execute(

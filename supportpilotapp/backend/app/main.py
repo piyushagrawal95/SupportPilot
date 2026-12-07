@@ -197,6 +197,8 @@ async def lifespan(app: FastAPI):
         conn.execute("alter table settings add column if not exists llm_base_url text;")
         conn.execute("update settings set daily_cap_cents = 50000, updated_at = now() where id = 1 and daily_cap_cents > 50000;")
         conn.execute("update settings set auto_refund_limit_cents = 5000, updated_at = now() where id = 1 and auto_refund_limit_cents > 5000;")
+        conn.execute("alter table messages add column if not exists sender_name text;")
+        conn.execute("alter table messages add column if not exists sender_staff_id bigint references staff_users(id) on delete set null;")
     sched_task = start_background_scheduler(pool)
     yield
     stop_background_scheduler(sched_task)

@@ -118,6 +118,7 @@ export const api = {
   // Live Queue & Chat
   getLiveQueue: () => apiRequest("/api/live/queue"),
   getMyLiveChats:() => apiRequest("/api/live/mine"),
+  getAllActiveLiveChats: () => apiRequest("/api/live/all"),
   acceptLiveChat: (ticket_id) => apiRequest(`/api/live/${ticket_id}/accept`, { method: "POST" }),
   releaseLiveChat: (ticket_id) => apiRequest(`/api/live/${ticket_id}/release`, { method: "POST" }),
   getLiveMessages: (ticket_id, after_id = 0) => apiRequest(`/api/live/${ticket_id}/messages?after_id=${after_id}`),

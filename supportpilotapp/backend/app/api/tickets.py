@@ -109,7 +109,7 @@ def get_ticket(ticket_id: int, _: dict = Depends(require_internal_or_staff)):
             raise HTTPException(status_code=404, detail="Ticket not found")
 
         messages = conn.execute(
-            "select id, sender, content, created_at from messages where ticket_id = %s order by id asc",
+            "select id, sender, sender_name, sender_staff_id, content, created_at from messages where ticket_id = %s order by id asc",
             (ticket_id,),
         ).fetchall()
 
@@ -166,8 +166,9 @@ def reply_to_ticket(ticket_id: int, body: TicketReplyIn, auth: dict = Depends(re
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ticket is assigned to another agent.")
 
         msg_row = conn.execute(
-            "insert into messages (ticket_id, sender, content) values (%s, 'agent', %s) returning id",
-            (ticket_id, body.message),
+            "insert into messages (ticket_id, sender, sender_name, sender_staff_id, content) "
+            "values (%s, 'agent', %s, %s, %s) returning id",
+            (ticket_id, agent_name, agent_id, body.message),
         ).fetchone()
 
         # The customer may have closed the chat (ticket saved, "someone will email you"). A reply that
@@ -216,11 +217,17 @@ def takeover_ticket(ticket_id: int, auth: dict = Depends(require_internal_or_sta
     agent_name = user.get("name", "Support Agent")
 
     with pool.connection() as conn:
-        t = conn.execute("select id, status, assigned_agent_id from tickets where id = %s", (ticket_id,)).fetchone()
+        t = conn.execute(
+            "select t.id, t.status, t.assigned_agent_id, su.name as previous_agent_name "
+            "from tickets t left join staff_users su on t.assigned_agent_id = su.id where t.id = %s",
+            (ticket_id,),
+        ).fetchone()
         if not t:
             raise HTTPException(status_code=404, detail="Ticket not found")
 
-        if auth.get("type") == "staff" and t["assigned_agent_id"] and t["assigned_agent_id"] != agent_id and role != "admin":
+        prev_agent_id = t.get("assigned_agent_id")
+        prev_agent_name = t.get("previous_agent_name")
+        if auth.get("type") == "staff" and prev_agent_id and prev_agent_id != agent_id and role != "admin":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This ticket is already being handled by another agent.")
 
         updated = conn.execute(
@@ -231,17 +238,28 @@ def takeover_ticket(ticket_id: int, auth: dict = Depends(require_internal_or_sta
         if not updated:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This ticket is already being handled by another agent.")
 
+        if prev_agent_id and prev_agent_id != agent_id:
+            prev_label = prev_agent_name or f"Agent #{prev_agent_id}"
+            sys_msg = f"Taken over from {prev_label} by {agent_name}."
+        else:
+            sys_msg = f"Agent {agent_name} took over this ticket."
+
         conn.execute(
             "insert into messages (ticket_id, sender, content) values (%s, 'system', %s)",
-            (ticket_id, f"Agent {agent_name} took over this ticket."),
+            (ticket_id, sys_msg),
         )
+
+        event_data = {"agent_id": agent_id, "agent_name": agent_name}
+        if prev_agent_id and prev_agent_id != agent_id:
+            event_data["previous_agent_id"] = prev_agent_id
+            event_data["previous_agent_name"] = prev_agent_name or f"Agent #{prev_agent_id}"
 
         conn.execute(
             "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'ticket_takeover', %s, %s)",
-            (ticket_id, f"human:{agent_id}", Jsonb({"agent_name": agent_name})),
+            (ticket_id, f"human:{agent_id}", Jsonb(event_data)),
         )
 
-    return {"ok": True, "ticket_id": ticket_id, "assigned_agent_id": agent_id}
+    return {"ok": True, "ticket_id": ticket_id, "assigned_agent_id": agent_id, "agent_name": agent_name}
 
 @router.post("/{ticket_id}/status")
 def change_ticket_status(ticket_id: int, body: TicketStatusIn, auth: dict = Depends(require_internal_or_staff)):

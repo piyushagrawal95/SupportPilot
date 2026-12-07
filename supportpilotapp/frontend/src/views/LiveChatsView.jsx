@@ -29,8 +29,10 @@ export default function LiveChatsView({
   onSelectTicket,
 }) {
   const { user } = useAuth();
+  const canSeeAllActive = user?.role === "admin" || user?.role === "viewer";
   const [activeChatTicket, setActiveChatTicket] = useState(null);
   const [localMyChats, setLocalMyChats] = useState([]);
+  const [allActiveChats, setAllActiveChats] = useState([]);
   const myChats = parentMyChats !== undefined ? parentMyChats : localMyChats;
   const [messages, setMessages] = useState([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
@@ -57,6 +59,25 @@ export default function LiveChatsView({
       return [];
     }
   };
+
+  useEffect(() => {
+    if (!canSeeAllActive) return;
+    let isMounted = true;
+    const loadAllActive = async () => {
+      try {
+        const rows = await api.getAllActiveLiveChats();
+        if (isMounted) setAllActiveChats(rows || []);
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    loadAllActive();
+    const interval = setInterval(loadAllActive, 4000);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, [canSeeAllActive]);
 
   useEffect(() => {
     if (parentMyChats !== undefined) return;
@@ -364,7 +385,7 @@ export default function LiveChatsView({
                     </h2>
                   </div>
                   <p className="text-[11px] text-[#64748B] font-mono mt-0.5">
-                    Ticket #{activeChatTicket.id} · Assigned to {user?.name || "You"}
+                    Ticket #{activeChatTicket.id} · Assigned to {activeChatTicket.agent_name || user?.name || "Agent"}
                   </p>
                 </div>
 
@@ -422,7 +443,11 @@ export default function LiveChatsView({
                       className={`flex flex-col ${isCustomer ? "items-start" : "items-end"}`}
                     >
                       <span className="text-[11px] text-[#64748B] font-medium mb-1 px-1">
-                        {isCustomer ? "Customer" : m.sender === "ai" ? "SupportPilot AI" : "You (Agent)"}
+                        {isCustomer
+                          ? "Customer"
+                          : m.sender === "ai"
+                          ? "SupportPilot AI"
+                          : m.sender_name || activeChatTicket.agent_name || "Agent"}
                         {m.created_at && (
                           <span className="font-mono text-[10px] ml-1.5">
                             {new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
@@ -505,6 +530,55 @@ export default function LiveChatsView({
           )}
         </div>
       </div>
+
+      {canSeeAllActive && (
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#111827] uppercase tracking-wider">
+              All Active Chats ({allActiveChats.length})
+            </h2>
+            <span className="text-[11px] font-mono text-[#64748B]">Admin / Audit Visibility</span>
+          </div>
+          {allActiveChats.length === 0 ? (
+            <p className="p-4 text-xs text-[#64748B]">No active live chats right now.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F8FAFC] text-[#64748B] border-b border-[#E2E8F0]">
+                  <tr>
+                    <th className="px-4 py-2 font-semibold">Ticket</th>
+                    <th className="px-4 py-2 font-semibold">Customer</th>
+                    <th className="px-4 py-2 font-semibold">Status</th>
+                    <th className="px-4 py-2 font-semibold">Assigned Agent</th>
+                    <th className="px-4 py-2 font-semibold">Time Waiting</th>
+                    <th className="px-4 py-2 font-semibold text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0]">
+                  {allActiveChats.map((c) => (
+                    <tr key={c.id} className="hover:bg-[#F8FAFC]">
+                      <td className="px-4 py-2.5 font-mono font-semibold text-[#635BFF]">#{c.id}</td>
+                      <td className="px-4 py-2.5 text-[#111827]">{c.customer_email || "Customer"}</td>
+                      <td className="px-4 py-2.5 font-mono text-[#64748B]">{c.status}</td>
+                      <td className="px-4 py-2.5 font-semibold text-[#111827]">{c.agent_name || "Unassigned"}</td>
+                      <td className="px-4 py-2.5 font-mono text-[#64748B]">{c.seconds_waiting ?? 0}s</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onSelectTicket(c.id)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0] hover:border-[#635BFF] text-[#111827] font-semibold cursor-pointer"
+                        >
+                          View Ticket
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

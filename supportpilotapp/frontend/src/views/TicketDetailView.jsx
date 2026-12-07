@@ -367,7 +367,7 @@ export default function TicketDetailView({ ticketId, onBack }) {
                         <>
                           <Headphones className="h-3 w-3 text-[#635BFF]" />
                           <span className="text-[11px] font-semibold text-[#635BFF]">
-                            Agent ({ticket.agent_name || "Live"})
+                            Agent ({m.sender_name || ticket.agent_name || "Live"})
                           </span>
                         </>
                       ) : (
@@ -678,11 +678,20 @@ export default function TicketDetailView({ ticketId, onBack }) {
                     <div key={i} className="relative">
                       <span className={`absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full ${dotColor} ring-4 ring-white`} />
                       <p className="font-semibold text-[#111827] capitalize">
-                        {ev.kind.replaceAll("_", " ")}
-                        {actorName && (
-                          <span className="ml-1.5 font-normal text-[#64748B] normal-case">
-                            by <strong className="text-[#111827]">{actorName}</strong>
+                        {ev.kind === "ticket_takeover" && ev.data?.previous_agent_name ? (
+                          <span className="normal-case">
+                            Taken over from <strong>{ev.data.previous_agent_name}</strong> by{" "}
+                            <strong>{ev.data.agent_name || "Admin"}</strong>
                           </span>
+                        ) : (
+                          <>
+                            {ev.kind.replaceAll("_", " ")}
+                            {actorName && (
+                              <span className="ml-1.5 font-normal text-[#64748B] normal-case">
+                                by <strong className="text-[#111827]">{actorName}</strong>
+                              </span>
+                            )}
+                          </>
                         )}
                       </p>
                       {ev.kind === "impersonation_attempt" && ev.data && (

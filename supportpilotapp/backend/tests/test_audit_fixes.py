@@ -799,3 +799,108 @@ def test_ambiguous_other_account_without_email_asks_clarification_first(mocker):
     assert "clarify" in end_mock.call_args.args[1].lower()
     assert "handoff_reason" not in end_mock.call_args.kwargs
     assert events[-1]["ticket_status"] == "open"
+
+
+def test_live_mine_and_all_return_agent_name_and_restrict_roles(mocker):
+    admin_tok = create_access_token({"id": 8, "email": "piyush@cloudnotes.com", "role": "admin"})
+    sec_conn = MagicMock()
+    sec_conn.execute.return_value.fetchone.return_value = {
+        "id": 8, "auth_user_id": "u8", "email": "piyush@cloudnotes.com",
+        "name": "Piyush", "role": "admin", "availability": "available",
+        "session_version": 1, "is_active": True,
+    }
+    sec_pool = MagicMock()
+    sec_pool.connection.return_value.__enter__.return_value = sec_conn
+    mocker.patch("app.core.security.pool", sec_pool)
+
+    live_conn = MagicMock()
+    live_conn.execute.return_value.fetchall.return_value = [
+        {
+            "id": 55,
+            "status": "open",
+            "handoff_reason": "Customer asked for human",
+            "use_case": "refund",
+            "created_at": "2026-12-07T00:00:00Z",
+            "updated_at": "2026-12-07T00:01:00Z",
+            "assigned_agent_id": 3,
+            "agent_name": "Yash",
+            "customer_email": "priya@example.com",
+            "seconds_waiting": 12,
+        }
+    ]
+    live_pool = MagicMock()
+    live_pool.connection.return_value.__enter__.return_value = live_conn
+    mocker.patch("app.api.live.pool", live_pool)
+
+    res_all = client.get("/api/live/all", headers={"Authorization": f"Bearer {admin_tok}"})
+    assert res_all.status_code == 200
+    rows = res_all.json()
+    assert rows[0]["agent_name"] == "Yash"
+    assert rows[0]["assigned_agent_id"] == 3
+
+    # Verify /live/mine also joins staff_users for agent_name
+    res_mine = client.get("/api/live/mine", headers={"Authorization": f"Bearer {admin_tok}"})
+    assert res_mine.status_code == 200
+    mine_sql = live_conn.execute.call_args_list[-1][0][0].lower()
+    assert "left join staff_users su on t.assigned_agent_id = su.id" in mine_sql
+    assert "su.name as agent_name" in mine_sql
+
+    # Agent role cannot access /api/live/all
+    agent_tok = create_access_token({"id": 3, "email": "yash@cloudnotes.com", "role": "agent"})
+    sec_conn.execute.return_value.fetchone.return_value = {
+        "id": 3, "auth_user_id": "u3", "email": "yash@cloudnotes.com",
+        "name": "Yash", "role": "agent", "availability": "available",
+        "session_version": 1, "is_active": True,
+    }
+    res_agent = client.get("/api/live/all", headers={"Authorization": f"Bearer {agent_tok}"})
+    assert res_agent.status_code == 403
+
+
+def test_admin_takeover_records_previous_agent_and_message_sender_name(mocker):
+    admin_tok = create_access_token({"id": 8, "email": "piyush@cloudnotes.com", "role": "admin"})
+    sec_conn = MagicMock()
+    sec_conn.execute.return_value.fetchone.return_value = {
+        "id": 8, "auth_user_id": "u8", "email": "piyush@cloudnotes.com",
+        "name": "Piyush", "role": "admin", "availability": "available",
+        "session_version": 1, "is_active": True,
+    }
+    sec_pool = MagicMock()
+    sec_pool.connection.return_value.__enter__.return_value = sec_conn
+    mocker.patch("app.core.security.pool", sec_pool)
+
+    t_conn = MagicMock()
+    t_conn.execute.return_value.fetchone.side_effect = [
+        {"id": 91, "status": "open", "assigned_agent_id": 3, "previous_agent_name": "Yash"},
+        {"id": 91},
+        # For reply_to_ticket right after:
+        {"id": 91, "status": "open", "customer_id": 12, "assigned_agent_id": 8},
+        {"id": 501},
+    ]
+    t_pool = MagicMock()
+    t_pool.connection.return_value.__enter__.return_value = t_conn
+    mocker.patch("app.api.tickets.pool", t_pool)
+
+    res_takeover = client.post("/api/tickets/91/takeover", headers={"Authorization": f"Bearer {admin_tok}"})
+    assert res_takeover.status_code == 200
+    assert res_takeover.json()["agent_name"] == "Piyush"
+
+    # Check system message and ticket_takeover event payload
+    sys_inserts = [c.args[1] for c in t_conn.execute.call_args_list if "insert into messages" in str(c.args[0]).lower()]
+    assert any("Taken over from Yash by Piyush." in str(args) for args in sys_inserts)
+    ev_inserts = [c.args[1] for c in t_conn.execute.call_args_list if "insert into ticket_events" in str(c.args[0]).lower()]
+    takeover_json = ev_inserts[-1][2].obj
+    assert takeover_json["previous_agent_id"] == 3
+    assert takeover_json["previous_agent_name"] == "Yash"
+    assert takeover_json["agent_name"] == "Piyush"
+
+    # Admin reply stores sender_name='Piyush' and sender_staff_id=8 on messages
+    res_reply = client.post(
+        "/api/tickets/91/reply",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"message": "Admin checking this now"},
+    )
+    assert res_reply.status_code == 200
+    reply_insert = [c.args[1] for c in t_conn.execute.call_args_list if "sender_name, sender_staff_id" in str(c.args[0]).lower()]
+    assert len(reply_insert) == 1
+    assert reply_insert[0][1] == "Piyush"
+    assert reply_insert[0][2] == 8
