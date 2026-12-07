@@ -13,7 +13,7 @@ class LiveSendIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
 
 @router.get("/queue")
-def get_live_queue(_: dict = Depends(get_current_staff)):
+def get_live_queue(_: dict = Depends(require_roles(["agent", "admin", "viewer"]))):
     with pool.connection() as conn:
         rows = conn.execute(
             """

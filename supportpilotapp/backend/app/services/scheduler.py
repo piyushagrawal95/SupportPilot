@@ -172,6 +172,19 @@ def _perform_sync_checks(pool):
                                       f"We received your request #{tid}", msg)
             if job:
                 email_jobs.append(job)
+            # Also notify admins so timed-out hand-offs never sit silently in needs_human.
+            for admin_email in _resolve_admin_emails(conn):
+                email_jobs.append({
+                    "dedupe_key": f"handoff_timeout_staff:{tid}:{admin_email}",
+                    "to_email": admin_email,
+                    "subject": f"Unclaimed live chat #{tid} moved to Needs Human",
+                    "text": (
+                        f"Ticket #{tid} waited 2 minutes in the live chat queue with no agent accepting "
+                        f"and has been moved to 'needs_human'.\n\n"
+                        f"Review in SupportPilot: {settings.frontend_url}/?ticket={tid}"
+                    ),
+                    "ticket_id": tid,
+                })
             log.info("Ticket #%s timed out from waiting_for_agent to needs_human", tid)
 
         # 1b. Release assigned live chats if the agent went away/offline and left customer waiting (>3 min)

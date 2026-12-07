@@ -135,11 +135,12 @@ def _handoff(ticket_id: int, reason: str, always_human: str | None = None) -> di
             "always_human": always_human,
             "summary": summary_text[:500],
         })
+        # Prioritize online agents first; fall back to available admins only when no agent is online.
         online = conn.execute(
             "select id, name from staff_users "
             "where role in ('agent', 'admin') and availability = 'available' "
             "and last_seen_at is not null and last_seen_at > now() - interval '90 seconds' "
-            "order by last_seen_at desc limit 1"
+            "order by case when role = 'agent' then 0 else 1 end, last_seen_at desc limit 1"
         ).fetchone()
 
     if online:
