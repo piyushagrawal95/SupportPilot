@@ -532,4 +532,72 @@ def test_delete_customer_detaches_tickets_and_audits_and_requires_admin(mocker):
     assert forbidden.status_code == 403
 
 
+def test_settings_watching_mode_saves_with_unchanged_auto_mode_and_stale_hash(mocker):
+    headers = _admin_headers(mocker)
+    settings_conn = MagicMock()
+    settings_conn.execute.return_value.fetchone.side_effect = [
+        {
+            "auto_mode": {"duplicate_charge": True, "refund": True, "cancellation": False, "failed_payment": False},
+            "last_tested_prompt_hash": "stale_hash",
+            "last_tested_model": "old-model",
+            "test_results": {"duplicate_charge": True, "refund": True},
+        },
+        {
+            "id": 1,
+            "ai_enabled": True,
+            "watching_mode": False,
+            "auto_refund_limit_cents": 5000,
+            "daily_cap_cents": 50000,
+            "auto_refunds_paused": False,
+            "approver_emails": [],
+            "auto_mode": {"duplicate_charge": True, "refund": True, "cancellation": False, "failed_payment": False},
+        },
+    ]
+    settings_pool = MagicMock()
+    settings_pool.connection.return_value.__enter__.return_value = settings_conn
+    mocker.patch("app.api.settings.pool", settings_pool)
+    mocker.patch("app.api.settings.llm.resolve_llm_config", return_value={"model": "openai/gpt-oss-120b"})
+    mocker.patch("app.api.settings.audit.record_audit")
+
+    res = client.put(
+        "/api/settings",
+        headers=headers,
+        json={
+            "watching_mode": False,
+            "auto_mode": {"duplicate_charge": True, "refund": True, "cancellation": False, "failed_payment": False},
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["test_suite_stale"] is True
+    assert "re-run the test suite" in body["warning"].lower()
+    assert body["settings"]["watching_mode"] is False
+
+
+def test_settings_blocks_enabling_new_auto_mode_when_hash_stale(mocker):
+    headers = _admin_headers(mocker)
+    settings_conn = MagicMock()
+    settings_conn.execute.return_value.fetchone.return_value = {
+        "auto_mode": {"duplicate_charge": True, "refund": True, "cancellation": False, "failed_payment": False},
+        "last_tested_prompt_hash": "stale_hash",
+        "last_tested_model": "old-model",
+        "test_results": {"duplicate_charge": True, "refund": True, "cancellation": True},
+    }
+    settings_pool = MagicMock()
+    settings_pool.connection.return_value.__enter__.return_value = settings_conn
+    mocker.patch("app.api.settings.pool", settings_pool)
+    mocker.patch("app.api.settings.llm.resolve_llm_config", return_value={"model": "openai/gpt-oss-120b"})
+
+    res = client.put(
+        "/api/settings",
+        headers=headers,
+        json={
+            "auto_mode": {"duplicate_charge": True, "refund": True, "cancellation": True, "failed_payment": False},
+        },
+    )
+    assert res.status_code == 400
+    assert "Retest suite before enabling" in res.json()["detail"]
+
+
 

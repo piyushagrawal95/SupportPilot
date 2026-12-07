@@ -30,6 +30,7 @@ export default function SettingsView() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveWarning, setSaveWarning] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
 
   // Form states
@@ -107,7 +108,7 @@ export default function SettingsView() {
         .map((s) => s.trim())
         .filter(Boolean);
 
-      await api.updateSettings({
+      const res = await api.updateSettings({
         ai_enabled: aiEnabled,
         watching_mode: watchingMode,
         auto_refund_limit_cents: autoLimitDollars * 100,
@@ -121,6 +122,7 @@ export default function SettingsView() {
       });
 
       setSaveSuccess(true);
+      setSaveWarning(res?.warning || null);
       await fetchSettings();
       setTimeout(() => setSaveSuccess(false), 3000);
     } catch (err) {
@@ -190,6 +192,22 @@ export default function SettingsView() {
     );
   }
 
+  const saved = data.settings || {};
+  const savedAuto = saved.auto_mode || {};
+  const hasUnsavedChanges =
+    aiEnabled !== Boolean(saved.ai_enabled) ||
+    watchingMode !== Boolean(saved.watching_mode) ||
+    autoLimitDollars !== Math.round((saved.auto_refund_limit_cents || 0) / 100) ||
+    dailyCapDollars !== Math.round((saved.daily_cap_cents || 0) / 100) ||
+    autoPaused !== Boolean(saved.auto_refunds_paused) ||
+    approverEmails.trim() !== (saved.approver_emails || []).join(", ").trim() ||
+    llmProvider !== (saved.llm_provider || data.llm?.provider || "groq") ||
+    llmModel.trim() !== (saved.llm_model || data.llm?.model || "").trim() ||
+    llmBaseUrl.trim() !== (saved.llm_base_url || data.llm?.base_url || "").trim() ||
+    ["duplicate_charge", "refund", "cancellation", "failed_payment"].some(
+      (k) => Boolean(autoMode?.[k]) !== Boolean(savedAuto?.[k])
+    );
+
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-5xl mx-auto text-[#111827]">
       {/* Header */}
@@ -206,12 +224,29 @@ export default function SettingsView() {
           </p>
         </div>
 
-        {saveSuccess && (
-          <span className="inline-flex items-center gap-1.5 text-xs text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
-            <CheckCircle className="h-4 w-4 text-emerald-600" /> Policy Settings Saved
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {hasUnsavedChanges && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-amber-800 font-semibold bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Unsaved changes
+            </span>
+          )}
+          {saveSuccess && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
+              <CheckCircle className="h-4 w-4 text-emerald-600" /> Policy Settings Saved
+            </span>
+          )}
+        </div>
       </div>
+
+      {(data.test_suite_stale || saveWarning) && (
+        <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center gap-2.5">
+          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+          <span>
+            {saveWarning ||
+              "Re-run test suite: System prompt or LLM model has changed since the last verified test run. Existing enabled categories remain active, but enabling new auto-mode categories requires re-running the test suite."}
+          </span>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
@@ -472,7 +507,17 @@ export default function SettingsView() {
         </div>
 
         {/* Save Settings Button */}
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {errorMsg && (
+            <span className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-3 py-2 rounded-xl">
+              {errorMsg}
+            </span>
+          )}
+          {hasUnsavedChanges && (
+            <span className="text-xs text-amber-800 font-medium bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl">
+              Unsaved changes
+            </span>
+          )}
           <button
             type="submit"
             disabled={saving}

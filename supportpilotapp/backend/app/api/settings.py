@@ -64,8 +64,16 @@ def get_settings(_: dict = Depends(require_roles(["admin"]))):
         stripe_error = str(e)
 
     llm_cfg = llm.resolve_llm_config()
+    current_prompt_hash = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:16]
+    current_model = llm_cfg.get("model") or app_settings.llm_model or "openai/gpt-oss-120b"
+    last_hash = s.get("last_tested_prompt_hash") if s else None
+    last_model = s.get("last_tested_model") if s else None
+    test_suite_stale = bool(
+        not last_hash or last_hash != current_prompt_hash or not last_model or last_model != current_model
+    )
     return {
         "settings": dict(s),
+        "test_suite_stale": test_suite_stale,
         "team": [dict(m) for m in team],
         "stripe": {
             "status": stripe_status,
@@ -140,35 +148,45 @@ def update_settings(
             raise HTTPException(status_code=400, detail="At most 20 approver emails are allowed.")
         updates.append("approver_emails = %s")
         params.append(cleaned)
+    stale_warning: str | None = None
+    test_suite_stale = False
     if body.auto_mode is not None:
-        # Bug 6 & Bug 5 fix: Gating auto_mode on test runs, prompt hash, and model stability
+        # Gate only cases transitioning OFF -> ON; already-ON cases stay enabled when saving other settings.
         current_prompt_hash = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:16]
         current_model = (body.llm_model or "").strip() or llm.resolve_llm_config().get("model") or app_settings.llm_model or "openai/gpt-oss-120b"
 
         with pool.connection() as conn:
             curr_s = conn.execute(
-                "select last_tested_prompt_hash, last_tested_model, test_results from settings where id = 1"
+                "select auto_mode, last_tested_prompt_hash, last_tested_model, test_results from settings where id = 1"
             ).fetchone()
 
+        existing_auto = (curr_s.get("auto_mode") or {}) if curr_s else {}
         last_hash = curr_s.get("last_tested_prompt_hash") if curr_s else None
         last_model = curr_s.get("last_tested_model") if curr_s else None
         test_results = (curr_s.get("test_results") or {}) if curr_s else {}
+        test_suite_stale = bool(
+            not last_hash or last_hash != current_prompt_hash or not last_model or last_model != current_model
+        )
 
-        # Any attempt to turn a case_type to True must be gated
         for case_type, is_enabled in body.auto_mode.items():
-            if is_enabled:
-                # Bug 6: Prompt ya model badalne par retest ka gate
-                if not last_hash or last_hash != current_prompt_hash or not last_model or last_model != current_model:
+            was_enabled = bool(existing_auto.get(case_type, False))
+            if is_enabled and not was_enabled:
+                if test_suite_stale:
                     raise HTTPException(
                         status_code=400,
                         detail="Cannot enable auto mode: System prompt or LLM model has changed since last test run. Retest suite before enabling."
                     )
-                # Bug 5: Us case type ka last test run pass ho tabhi on ho
                 if not test_results.get(case_type, False):
                     raise HTTPException(
                         status_code=400,
                         detail=f"Cannot enable auto mode for '{case_type}': Test suite for this use case must pass first."
                     )
+
+        if test_suite_stale and any(bool(v) for v in body.auto_mode.values()):
+            stale_warning = (
+                "System prompt or LLM model changed since the last test run. "
+                "Existing auto modes were kept, please re-run the test suite."
+            )
 
         updates.append("auto_mode = %s")
         params.append(Jsonb(body.auto_mode))
@@ -227,7 +245,12 @@ def update_settings(
                 details=changed_fields,
             )
 
-    return {"ok": True, "settings": dict(updated)}
+    return {
+        "ok": True,
+        "settings": dict(updated),
+        "test_suite_stale": test_suite_stale,
+        "warning": stale_warning,
+    }
 
 @router.post("/team")
 def add_team_member(
