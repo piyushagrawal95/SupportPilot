@@ -105,7 +105,10 @@ def get_current_staff(
     user_dict = dict(user)
     token_sv = payload.get("sv")
     db_sv = user_dict.get("session_version")
-    if token_sv is not None and db_sv is not None and int(token_sv) != int(db_sv):
+    if db_sv is not None and (
+        (token_sv is None and int(db_sv) > 1)
+        or (token_sv is not None and int(token_sv) != int(db_sv))
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session expired or revoked. Please sign in again.",

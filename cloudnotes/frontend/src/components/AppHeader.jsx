@@ -21,6 +21,15 @@ export default function AppHeader({
           className={`py-2.5 px-4 text-center text-xs font-semibold border-b ${toneClass} flex items-center justify-center gap-2`}
         >
           <span>{notice.text}</span>
+          {notice.onAction && notice.actionLabel && (
+            <button
+              type="button"
+              onClick={notice.onAction}
+              className="px-2.5 py-0.5 rounded-lg bg-white/80 border border-current/25 text-[11px] font-bold hover:bg-white transition cursor-pointer"
+            >
+              {notice.actionLabel}
+            </button>
+          )}
           <button onClick={onDismissNotice} className="ml-2 font-bold hover:opacity-75">
             ✕
           </button>

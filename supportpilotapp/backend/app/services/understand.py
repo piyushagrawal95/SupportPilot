@@ -20,17 +20,49 @@ _IMMEDIATE_CANCEL_RE = re.compile(
     re.IGNORECASE,
 )
 
+_IMMEDIATE_NEGATION_RE = re.compile(
+    r"\b(?:not|don'?t|do\s+not|did\s+not|didn'?t|no|never|rather\s+than|instead\s+of|nahi|nhi|mat)\b",
+    re.IGNORECASE,
+)
+
+_ABHI_NON_IMMEDIATE_SUFFIX_RE = re.compile(r"^\s+(?:tak|nahi|nhi|mat|se)\b", re.IGNORECASE)
+
 _PERIOD_END_CANCEL_RE = re.compile(
-    r"\b(?:at\s+(?:the\s+)?period\s+end|end\s+of\s+(?:the\s+)?(?:current\s+)?(?:billing\s+)?(?:period|cycle|month))\b",
+    r"\b(?:"
+    r"(?:at|after|before)\s+(?:the\s+)?(?:period\s+end|end\s+of\s+(?:the\s+|this\s+|my\s+)?(?:current\s+)?(?:billing\s+)?(?:period|cycle|month))"
+    r"|(?:after|at\s+the\s+end\s+of)\s+(?:this|the\s+current|my)\s+(?:billing\s+)?(?:period|cycle|month)"
+    r"|period\s+end"
+    r"|keep\s+(?:it|access)\s+until\s+(?:the\s+)?end"
+    r")\b",
     re.IGNORECASE,
 )
 
 
-def detect_immediate_cancel(text: str | None) -> bool:
-    """Deterministic keyword check for immediate cancellation requests (handles common typos)."""
+def _analyze_immediate_cancel(text: str | None) -> tuple[bool, bool]:
+    """Returns (has_unnegated_immediate, has_negated_or_non_immediate_phrase)."""
     if not text:
-        return False
-    return bool(_IMMEDIATE_CANCEL_RE.search(text[:2000]))
+        return False, False
+    sample = text[:2000]
+    saw_negated = False
+    for match in _IMMEDIATE_CANCEL_RE.finditer(sample):
+        token = match.group(0).lower()
+        tail = sample[match.end():match.end() + 24]
+        if token == "abhi" and _ABHI_NON_IMMEDIATE_SUFFIX_RE.match(tail):
+            saw_negated = True
+            continue
+        prefix = sample[max(0, match.start() - 40):match.start()]
+        clause_before = re.split(r"[,.;!?\n]", prefix)[-1]
+        if _IMMEDIATE_NEGATION_RE.search(clause_before):
+            saw_negated = True
+            continue
+        return True, saw_negated
+    return False, saw_negated
+
+
+def detect_immediate_cancel(text: str | None) -> bool:
+    """Deterministic keyword check for immediate cancellation requests (respects negations & Hinglish 'abhi tak')."""
+    has_imm, _ = _analyze_immediate_cancel(text)
+    return has_imm
 
 
 def detect_period_end_cancel(text: str | None) -> bool:
@@ -184,7 +216,7 @@ def understand(history: list[dict], new_message: str, raise_on_error: bool = Fal
                 {"role": "user", "content": user_prompt}]
 
     parsed_amount = extract_requested_amount_cents(new_message)
-    imm_flag = detect_immediate_cancel(new_message)
+    imm_flag, saw_negated_imm = _analyze_immediate_cancel(new_message)
     # Safe stateless cache ONLY when history is empty and message contains no email/card digits (e.g., regression/FAQ probes)
     is_stateless_safe = (not recent) and ("@" not in new_message)
     last_err: Exception | None = None
@@ -193,10 +225,11 @@ def understand(history: list[dict], new_message: str, raise_on_error: bool = Fal
         try:
             raw = chat_completion(messages, json_mode=True, max_tokens=1000, allow_cache=is_stateless_safe)
             u = _parse(raw)
+            resolved_imm = False if (saw_negated_imm and not imm_flag) else (bool(u.wants_immediate_cancel) or imm_flag)
             return u.model_copy(
                 update={
                     "requested_amount_cents": parsed_amount,
-                    "wants_immediate_cancel": bool(u.wants_immediate_cancel) or imm_flag,
+                    "wants_immediate_cancel": resolved_imm,
                 }
             )
         except LLMError as e:

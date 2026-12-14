@@ -601,13 +601,13 @@ def test_cors_preflight_allows_vercel_origin():
     res = client.options(
         "/api/auth/register-staff",
         headers={
-            "Origin": "https://support-pilot-theta.vercel.app",
+            "Origin": "https://supportpilotai.vercel.app",
             "Access-Control-Request-Method": "POST",
             "Access-Control-Request-Headers": "content-type",
         },
     )
     assert res.status_code == 200
-    assert res.headers.get("access-control-allow-origin") == "https://support-pilot-theta.vercel.app"
+    assert res.headers.get("access-control-allow-origin") == "https://supportpilotai.vercel.app"
 
 
 def test_cors_preflight_rejects_arbitrary_vercel_subdomain():

@@ -91,7 +91,6 @@ origins = sorted({
             settings.cloudnotes_frontend_url,
             "https://supportpilotai.vercel.app",
             "https://cloudnotesai.vercel.app",
-            "https://support-pilot-theta.vercel.app",
         ]
         + settings.cors_origins.split(",")
     )

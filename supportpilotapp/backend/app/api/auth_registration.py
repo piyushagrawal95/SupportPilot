@@ -54,14 +54,36 @@ def register_admin(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Admin bootstrap is closed. Only existing administrators can register new admins.",
                 )
-            token = authorization.removeprefix("Bearer ")
+            token = authorization.removeprefix("Bearer ").strip()
             payload = decode_access_token(token)
+            if payload.get("purpose"):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid verification token",
+                )
             caller_id = payload.get("id")
             caller = conn.execute(
-                "select id, role from staff_users where id = %s",
+                "select id, role, coalesce(is_active, true) as is_active, "
+                "coalesce(session_version, 1) as session_version "
+                "from staff_users where id = %s",
                 (caller_id,),
             ).fetchone()
-            if not caller or caller["role"] != "admin":
+            if not caller or not caller.get("is_active", True):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="User account no longer exists or has been deactivated",
+                )
+            token_sv = payload.get("sv")
+            db_sv = caller.get("session_version")
+            if db_sv is not None and (
+                (token_sv is None and int(db_sv) > 1)
+                or (token_sv is not None and int(token_sv) != int(db_sv))
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Session expired or revoked. Please sign in again.",
+                )
+            if caller["role"] != "admin":
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Admin privilege required to register additional admin accounts.",

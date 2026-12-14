@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_service_role_key: str = ""
     cors_origins: str = "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174,http://localhost:3000"
+    allowed_llm_hosts: str = ""
+    trusted_proxies: str = "127.0.0.1,::1"
 
 def assert_stripe_test_key(key:str) -> None:
     # Refuse startup if Stripe secret key is not a TEST key

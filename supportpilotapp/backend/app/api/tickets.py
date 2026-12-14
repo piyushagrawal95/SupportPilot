@@ -13,6 +13,10 @@ MANUAL_STATUSES = ("open", "needs_human", "waiting_for_customer", "closed")
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
 
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
 class TicketCreate(BaseModel):
     source: Literal["chat", "stripe_event"] = "chat"
     customer_ref: str | None = None
@@ -64,8 +68,13 @@ def list_tickets(
             params.append(use_case)
 
         if q and q.strip():
-            query_str = f"%{q.strip().lower()}%"
-            filters.append("(cast(t.id as text) like %s or lower(coalesce(c.email, '')) like %s or lower(coalesce(t.customer_ref, '')) like %s or lower(coalesce(t.stripe_customer_id, '')) like %s)")
+            query_str = f"%{_escape_like(q.strip().lower())}%"
+            filters.append(
+                r"(cast(t.id as text) like %s escape '\' "
+                r"or lower(coalesce(c.email, '')) like %s escape '\' "
+                r"or lower(coalesce(t.customer_ref, '')) like %s escape '\' "
+                r"or lower(coalesce(t.stripe_customer_id, '')) like %s escape '\')"
+            )
             params.extend([query_str, query_str, query_str, query_str])
 
         where_clause = " and ".join(filters)
@@ -152,8 +161,10 @@ def reply_to_ticket(ticket_id: int, body: TicketReplyIn, auth: dict = Depends(re
     if auth.get("type") == "staff" and role not in ("agent", "admin"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied. Only agents and admins can reply to tickets.")
 
-    agent_id = user.get("id", 1)
-    agent_name = user.get("name", "Support Agent")
+    is_staff = auth.get("type") == "staff"
+    agent_id = user.get("id") if is_staff else None
+    agent_name = (user.get("name") or "Support Agent") if is_staff else "Support System"
+    actor_label = f"human:{agent_id}" if agent_id is not None else "system:internal"
 
     email_job = None
     with pool.connection() as conn:
@@ -162,7 +173,7 @@ def reply_to_ticket(ticket_id: int, body: TicketReplyIn, auth: dict = Depends(re
             raise HTTPException(status_code=404, detail="Ticket not found")
 
         # Bug 3 fix: If assigned to another agent, non-admin cannot send replies
-        if auth.get("type") == "staff" and t["assigned_agent_id"] and t["assigned_agent_id"] != agent_id and role != "admin":
+        if is_staff and t["assigned_agent_id"] and t["assigned_agent_id"] != agent_id and role != "admin":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ticket is assigned to another agent.")
 
         msg_row = conn.execute(
@@ -186,7 +197,7 @@ def reply_to_ticket(ticket_id: int, body: TicketReplyIn, auth: dict = Depends(re
 
         conn.execute(
             "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'agent_reply', %s, %s)",
-            (ticket_id, f"human:{agent_id}", Jsonb({"agent_name": agent_name, "message": body.message})),
+            (ticket_id, actor_label, Jsonb({"agent_name": agent_name, "message": body.message})),
         )
 
         # An open approval request must stay visible as "waiting for approval" unless the agent says otherwise.
@@ -213,8 +224,10 @@ def takeover_ticket(ticket_id: int, auth: dict = Depends(require_internal_or_sta
     if auth.get("type") == "staff" and role not in ("agent", "admin"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied. Only agents and admins can takeover tickets.")
 
-    agent_id = user.get("id", 1)
-    agent_name = user.get("name", "Support Agent")
+    is_staff = auth.get("type") == "staff"
+    agent_id = user.get("id") if is_staff else None
+    agent_name = (user.get("name") or "Support Agent") if is_staff else "Support System"
+    actor_label = f"human:{agent_id}" if agent_id is not None else "system:internal"
 
     with pool.connection() as conn:
         t = conn.execute(
@@ -227,13 +240,13 @@ def takeover_ticket(ticket_id: int, auth: dict = Depends(require_internal_or_sta
 
         prev_agent_id = t.get("assigned_agent_id")
         prev_agent_name = t.get("previous_agent_name")
-        if auth.get("type") == "staff" and prev_agent_id and prev_agent_id != agent_id and role != "admin":
+        if is_staff and prev_agent_id and prev_agent_id != agent_id and role != "admin":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This ticket is already being handled by another agent.")
 
         updated = conn.execute(
-            "update tickets set assigned_agent_id = %s, status = 'open', updated_at = now() "
-            "where id = %s and (assigned_agent_id is null or assigned_agent_id = %s or %s = 'admin') returning id",
-            (agent_id, ticket_id, agent_id, role or ""),
+            "update tickets set assigned_agent_id = coalesce(%s, assigned_agent_id), status = 'open', updated_at = now() "
+            "where id = %s and (assigned_agent_id is null or assigned_agent_id = %s or %s = 'admin' or %s = 'internal') returning id",
+            (agent_id, ticket_id, agent_id, role or "", auth.get("type") or ""),
         ).fetchone()
         if not updated:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This ticket is already being handled by another agent.")
@@ -242,7 +255,7 @@ def takeover_ticket(ticket_id: int, auth: dict = Depends(require_internal_or_sta
             prev_label = prev_agent_name or f"Agent #{prev_agent_id}"
             sys_msg = f"Taken over from {prev_label} by {agent_name}."
         else:
-            sys_msg = f"Agent {agent_name} took over this ticket."
+            sys_msg = f"{agent_name} took over this ticket."
 
         conn.execute(
             "insert into messages (ticket_id, sender, content) values (%s, 'system', %s)",
@@ -256,7 +269,7 @@ def takeover_ticket(ticket_id: int, auth: dict = Depends(require_internal_or_sta
 
         conn.execute(
             "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'ticket_takeover', %s, %s)",
-            (ticket_id, f"human:{agent_id}", Jsonb(event_data)),
+            (ticket_id, actor_label, Jsonb(event_data)),
         )
 
     return {"ok": True, "ticket_id": ticket_id, "assigned_agent_id": agent_id, "agent_name": agent_name}

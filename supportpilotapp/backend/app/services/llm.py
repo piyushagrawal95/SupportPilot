@@ -1,11 +1,14 @@
 """LLM provider abstraction with bounded concurrency, 429 backoff with jitter, DB-configured provider selection, and safe fallback."""
 import hashlib
+import ipaddress
 import json
 import logging
 import random
+import socket
 import threading
 import time
 from collections import OrderedDict
+from urllib.parse import urlsplit
 
 import httpx
 from app.core.config import settings
@@ -28,6 +31,17 @@ PROVIDER_DEFAULTS = {
     },
 }
 
+_BUILTIN_ALLOWED_LLM_HOSTS = frozenset({
+    "api.groq.com",
+    "api.openai.com",
+    "openrouter.ai",
+    "api.anthropic.com",
+    "generativelanguage.googleapis.com",
+    "api.together.xyz",
+    "api.fireworks.ai",
+    "api.mistral.ai",
+})
+
 _MAX_CONCURRENT_LLM = 4
 _LLM_SEMAPHORE = threading.Semaphore(_MAX_CONCURRENT_LLM)
 _PACE_LOCK = threading.Lock()
@@ -47,6 +61,81 @@ _SAFE_CACHE_TTL = 60.0
 
 class LLMError(Exception):
     """LLM provider error (missing key, rate limit, timeout, network, invalid JSON)."""
+
+
+def _allowed_llm_hosts() -> set[str]:
+    hosts = set(_BUILTIN_ALLOWED_LLM_HOSTS)
+    for raw in (settings.llm_base_url, settings.fallback_llm_base_url):
+        if raw:
+            h = (urlsplit(raw).hostname or "").strip().lower()
+            if h:
+                hosts.add(h)
+    for item in (getattr(settings, "allowed_llm_hosts", "") or "").split(","):
+        h = item.strip().lower()
+        if h:
+            hosts.add(h)
+    return hosts
+
+
+def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def validate_llm_base_url(raw_url: str) -> str:
+    """Strictly validates LLM base URLs against SSRF and arbitrary key-exfiltration hosts."""
+    cleaned = (raw_url or "").strip().rstrip("/")
+    parsed = urlsplit(cleaned)
+    if parsed.scheme != "https":
+        raise ValueError("LLM base URL must start with https://")
+    if not parsed.netloc or not parsed.hostname:
+        raise ValueError("LLM base URL must include a valid HTTPS hostname")
+    if parsed.username or parsed.password:
+        raise ValueError("LLM base URL must not contain embedded credentials")
+    if parsed.query or parsed.fragment:
+        raise ValueError("LLM base URL must not contain query parameters or fragments")
+
+    host = parsed.hostname.lower().rstrip(".")
+    if host in {"localhost"} or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError("Internal or local LLM hostnames are not allowed")
+
+    try:
+        ip_literal = ipaddress.ip_address(host)
+    except ValueError:
+        ip_literal = None
+    if ip_literal is not None:
+        if _is_forbidden_ip(ip_literal):
+            raise ValueError("Private or reserved IP addresses are not allowed for LLM base URL")
+        raise ValueError("Raw IP addresses are not allowed for LLM base URL")
+
+    if host not in _allowed_llm_hosts():
+        raise ValueError(
+            "LLM base URL host is not in the trusted provider allowlist "
+            "(allowed: Groq, OpenAI, OpenRouter, Anthropic, Gemini, Together, Fireworks, Mistral, or ALLOWED_LLM_HOSTS)"
+        )
+
+    # Guard against DNS rebinding to internal IPs if resolvable locally
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        for info in infos:
+            addr = info[4][0].split("%")[0]
+            try:
+                resolved_ip = ipaddress.ip_address(addr)
+            except ValueError:
+                continue
+            if _is_forbidden_ip(resolved_ip):
+                raise ValueError("LLM host resolved to a forbidden private or loopback IP")
+    except socket.gaierror:
+        # Allow offline test environments when hostname matches the explicit trusted allowlist
+        pass
+
+    return cleaned
 
 
 def invalidate_config_cache() -> None:
@@ -86,9 +175,16 @@ def resolve_llm_config() -> dict:
             if db_prov in PROVIDER_DEFAULTS:
                 provider = db_prov
                 defaults = PROVIDER_DEFAULTS[provider]
-                base_url = (row.get("llm_base_url") or "").strip() or (
-                    settings.llm_base_url if provider == "groq" else defaults["base_url"]
-                )
+                raw_db_url = (row.get("llm_base_url") or "").strip()
+                default_url = settings.llm_base_url if provider == "groq" else defaults["base_url"]
+                if raw_db_url:
+                    try:
+                        base_url = validate_llm_base_url(raw_db_url)
+                    except ValueError:
+                        log.warning("Ignoring unsafe DB llm_base_url for provider=%s", provider)
+                        base_url = default_url
+                else:
+                    base_url = default_url
                 model = (row.get("llm_model") or "").strip() or (
                     settings.llm_model if provider == "groq" else defaults["model"]
                 )
@@ -160,6 +256,10 @@ def _pace_request() -> None:
 def _call_provider(cfg: dict, body_template: dict, max_retries: int = 3) -> str:
     if not cfg.get("api_key"):
         raise LLMError("LLM is not configured")
+    try:
+        safe_base_url = validate_llm_base_url(cfg["base_url"])
+    except ValueError as e:
+        raise LLMError(f"Blocked unsafe LLM base URL: {e}") from e
 
     body = {**body_template, "model": cfg["model"]}
     last_err: Exception | None = None
@@ -170,10 +270,11 @@ def _call_provider(cfg: dict, body_template: dict, max_retries: int = 3) -> str:
         try:
             with _LLM_SEMAPHORE:
                 resp = httpx.post(
-                    f"{cfg['base_url']}/chat/completions",
+                    f"{safe_base_url}/chat/completions",
                     json=body,
                     headers={"Authorization": f"Bearer {cfg['api_key']}"},
                     timeout=30,
+                    follow_redirects=False,
                 )
         except httpx.HTTPError as e:
             last_err = LLMError("Could not reach the LLM provider")
@@ -195,10 +296,11 @@ def _call_provider(cfg: dict, body_template: dict, max_retries: int = 3) -> str:
                 cfg["provider"], resp.status_code, attempt + 1, max_retries + 1, delay,
             )
             time.sleep(delay)
-            last_err = LLMError(f"LLM provider returned {resp.status_code}: {resp.text[:200]}")
+            last_err = LLMError(f"LLM provider returned status {resp.status_code}")
             continue
 
-        raise LLMError(f"LLM provider returned {resp.status_code}: {resp.text[:200]}")
+        log.warning("LLM provider %s failed with status %s", cfg["provider"], resp.status_code)
+        raise LLMError(f"LLM provider returned status {resp.status_code}")
 
     raise last_err or LLMError("LLM provider failed after retries")
 

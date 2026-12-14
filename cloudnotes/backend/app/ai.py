@@ -1,8 +1,11 @@
 import json
+import logging
 import re
 import httpx
 from fastapi import HTTPException
 from app.config import settings
+
+log = logging.getLogger(__name__)
 
 STYLE_INSTRUCTIONS = {
     "notes": (
@@ -42,7 +45,7 @@ ACTION_INSTRUCTIONS = {
     "expand": "Expand the key concepts in this note with clear explanations, practical real-world examples, and helpful context.",
 }
 
-async def call_groq(messages: list[dict], max_tokens: int = 1500, json_mode: bool = False) -> str:
+async def call_groq_with_meta(messages: list[dict], max_tokens: int = 1500, json_mode: bool = False) -> tuple[str, str | None]:
     if not settings.llm_api_key:
         raise HTTPException(status_code=503, detail="AI Note Copilot is not configured with an API key.")
 
@@ -63,15 +66,29 @@ async def call_groq(messages: list[dict], max_tokens: int = 1500, json_mode: boo
                 headers={"Authorization": f"Bearer {settings.llm_api_key}"},
             )
         except httpx.HTTPError as e:
-            raise HTTPException(status_code=502, detail=f"Could not reach AI engine: {str(e)}")
+            log.warning("CloudNotes AI engine network error: %s", e)
+            raise HTTPException(status_code=502, detail="Could not reach AI engine. Please try again.")
 
     if res.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"AI engine returned error {res.status_code}: {res.text[:200]}")
+        log.warning("CloudNotes AI engine HTTP %s: %s", res.status_code, res.text[:300])
+        raise HTTPException(status_code=502, detail="AI engine returned an error. Please try again.")
 
     try:
-        return res.json()["choices"][0]["message"]["content"]
-    except (KeyError, IndexError):
-        raise HTTPException(status_code=500, detail="Unexpected response format from AI engine.")
+        choice = res.json()["choices"][0]
+        content = choice["message"]["content"]
+        finish_reason = choice.get("finish_reason")
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise HTTPException(status_code=502, detail="Unexpected response format from AI engine.")
+
+    if not isinstance(content, str) or not content.strip():
+        raise HTTPException(status_code=502, detail="AI engine returned an empty response. Please try again.")
+
+    return content, finish_reason
+
+
+async def call_groq(messages: list[dict], max_tokens: int = 1500, json_mode: bool = False) -> str:
+    content, _ = await call_groq_with_meta(messages, max_tokens=max_tokens, json_mode=json_mode)
+    return content
 
 def _extract_json(raw:str) -> dict | None:
     raw=raw.strip()
@@ -120,6 +137,15 @@ def tidy_markdown(body: str) -> str:
     return "\n".join(out).strip() + "\n"
 
 
+def _derive_title_from_text(markdown_text: str, prompt: str) -> str:
+    for line in (markdown_text or "").splitlines():
+        clean = re.sub(r"^#{1,6}\s+", "", line).strip().strip("*# ")
+        if clean:
+            return clean[:60]
+    fallback = " ".join((prompt or "").strip().split())
+    return (fallback[:57] + "...") if len(fallback) > 60 else (fallback or "AI Generated Note")
+
+
 async def generate_note_from_ai(prompt: str, style: str = "notes") -> dict:
     style_guide = STYLE_INSTRUCTIONS.get(style, STYLE_INSTRUCTIONS["notes"])
     system_prompt = (
@@ -135,23 +161,38 @@ async def generate_note_from_ai(prompt: str, style: str = "notes") -> dict:
     )
 
     user_prompt = f"Please generate a complete note in json format based on this input:\n\n{prompt}"
-    raw = await call_groq([
+    raw, finish_reason = await call_groq_with_meta([
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ], max_tokens=3000, json_mode=True)
 
-    data=_extract_json(raw)
-    if data is None:
-        # Fallback if JSON parsing fails
-        raw=await call_groq([
-            {"role": "system", "content": "You are an expert note writer. Return ONLY clean markdown, no JSON.\n\n" + FORMAT_RULES + f"\n\nStyle directive: {style_guide}"},
-            {"role": "user", "content": f"Write a complete note about:\n\n{prompt}"},
-        ], max_tokens=3000, json_mode=False)
-        return{
-            "title":str(data.get("title","AI Generated Note"))[:200],
-            "body":tidy_markdown(str(data.get("body",""))),
-            "tags":[str(t).strip().lower().replace("#","") for t in (data.get("tags") or []) if str(t).strip()][:5],
+    data = _extract_json(raw) if finish_reason != "length" else None
+    if isinstance(data, dict) and str(data.get("body", "")).strip():
+        raw_tags = data.get("tags")
+        if not isinstance(raw_tags, list):
+            raw_tags = []
+        title = str(data.get("title") or "").strip()[:200] or _derive_title_from_text(str(data.get("body", "")), prompt)
+        return {
+            "title": title,
+            "body": tidy_markdown(str(data.get("body", ""))),
+            "tags": [str(t).strip().lower().replace("#", "")[:30] for t in raw_tags if str(t).strip()][:5],
         }
+
+    # Fallback if JSON parsing failed or JSON was truncated
+    fallback_raw, fb_finish = await call_groq_with_meta([
+        {"role": "system", "content": "You are an expert note writer. Return ONLY clean markdown, no JSON.\n\n" + FORMAT_RULES + f"\n\nStyle directive: {style_guide}"},
+        {"role": "user", "content": f"Write a complete note about:\n\n{prompt}"},
+    ], max_tokens=3000, json_mode=False)
+    if fb_finish == "length":
+        raise HTTPException(status_code=502, detail="AI response was truncated before completion. Please try a shorter prompt.")
+    cleaned_body = tidy_markdown(fallback_raw)
+    if not cleaned_body.strip():
+        raise HTTPException(status_code=502, detail="AI engine returned an empty note. Please try again.")
+    return {
+        "title": _derive_title_from_text(cleaned_body, prompt)[:200],
+        "body": cleaned_body,
+        "tags": [],
+    }
 
 
 async def assist_existing_note(content: str, action: str = "polish") -> str:
@@ -162,7 +203,13 @@ async def assist_existing_note(content: str, action: str = "polish") -> str:
         "Return the refined note directly in clean Markdown format without unnecessary preamble or chat greetings."
     )
     user_prompt = f"Instruction: {instruction}\n\nNote Content:\n{content}"
-    return await call_groq([
+    result, finish_reason = await call_groq_with_meta([
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
-    ], max_tokens=1500, json_mode=False)
+    ], max_tokens=4096, json_mode=False)
+    if finish_reason == "length":
+        raise HTTPException(
+            status_code=502,
+            detail="AI response was truncated due to length limit. Your original note was preserved — please split the note into smaller sections and try again.",
+        )
+    return result

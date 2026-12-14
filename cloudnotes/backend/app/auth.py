@@ -133,9 +133,9 @@ async def _verify_jwt_locally(token: str) -> dict | None:
         return None
 
     sub = payload.get("sub")
-    email = payload.get("email")
-    if not sub or not email:
+    if not sub:
         return None
+    email = payload.get("email") or payload.get("phone") or ""
     user = {"id": str(sub), "email": str(email)}
     _set_cached_user(token, user, token_exp=payload.get("exp"))
     return user
@@ -166,6 +166,9 @@ async def current_user(authorization: str | None = Header(default=None)):
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     raw = r.json()
-    user = {"id": raw["id"], "email": raw["email"]}
+    uid = raw.get("id")
+    if not uid:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    user = {"id": str(uid), "email": str(raw.get("email") or raw.get("phone") or "")}
     _set_cached_user(token, user)
     return user

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Spinner, LoadingNotice } from "./Spinner";
+import { formatApiError } from "../utils/apiError";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -57,8 +58,18 @@ export default function ChatWidget({ session, onBillingChange }) {
   const [errorRetry, setErrorRetry] = useState(null);
   const endRef = useRef(null);
   const sendingRef = useRef(false);
+  const lastMsgIdRef = useRef(0);
+  const openRef = useRef(false);
   const restoredForUserRef = useRef(null);
   const onBillingChangeRef = useRef(onBillingChange);
+
+  useEffect(() => {
+    lastMsgIdRef.current = lastMsgId;
+  }, [lastMsgId]);
+
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
 
   useEffect(() => {
     onBillingChangeRef.current = onBillingChange;
@@ -226,23 +237,53 @@ export default function ChatWidget({ session, onBillingChange }) {
     };
   }, [session, persistTicketId]);
 
-  // Polling for live human agent / approval / system updates
+  // Visibility-aware polling with exponential backoff for live agent / approval / system updates
   useEffect(() => {
     if (!ticketId || !session) return;
 
     let isMounted = true;
+    let timeoutId = null;
+    let idleStreak = 0;
+
+    const scheduleNext = (delayMs) => {
+      if (!isMounted || document.visibilityState === "hidden") return;
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(pollAgentMessages, delayMs);
+    };
+
     const pollAgentMessages = async () => {
+      if (!isMounted || document.visibilityState === "hidden") return;
+      let nextDelay = 2500;
       try {
-        if (sendingRef.current) return;
-        const res = await fetch(`${API}/chat/poll?ticket_id=${ticketId}&after_id=${lastMsgId}`, {
+        if (sendingRef.current) {
+          scheduleNext(2500);
+          return;
+        }
+        const knownLastId = lastMsgIdRef.current;
+        const res = await fetch(`${API}/chat/poll?ticket_id=${ticketId}&after_id=${knownLastId}`, {
           headers: { Authorization: `Bearer ${session.access_token}` },
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          idleStreak = Math.min(idleStreak + 1, 4);
+          nextDelay = Math.min(2500 * Math.pow(1.6, idleStreak), 15000);
+          scheduleNext(nextDelay);
+          return;
+        }
         const data = await res.json();
-        if (sendingRef.current) return;
-        if (!isMounted || !data.messages || data.messages.length === 0) return;
+        if (sendingRef.current) {
+          scheduleNext(2500);
+          return;
+        }
+        if (!isMounted || !data.messages || data.messages.length === 0) {
+          idleStreak = Math.min(idleStreak + 1, 4);
+          const base = openRef.current ? 2500 : 4000;
+          nextDelay = Math.min(Math.round(base * Math.pow(1.4, idleStreak)), 15000);
+          scheduleNext(nextDelay);
+          return;
+        }
 
-        let maxId = lastMsgId;
+        idleStreak = 0;
+        let maxId = knownLastId;
         const newItems = [];
 
         for (const m of data.messages) {
@@ -266,7 +307,8 @@ export default function ChatWidget({ session, onBillingChange }) {
           }
         }
 
-        if (maxId > lastMsgId) {
+        if (maxId > knownLastId) {
+          lastMsgIdRef.current = maxId;
           setLastMsgId(maxId);
         }
 
@@ -292,7 +334,7 @@ export default function ChatWidget({ session, onBillingChange }) {
               }
             }
 
-            if (!open && toAppend.some((x) => x.from !== "you")) {
+            if (!openRef.current && toAppend.some((x) => x.from !== "you")) {
               setUnreadCount((c) => c + toAppend.filter((x) => x.from !== "you").length);
             }
 
@@ -303,16 +345,32 @@ export default function ChatWidget({ session, onBillingChange }) {
           }
         }
       } catch {
-        // Silently ignore poll errors
+        idleStreak = Math.min(idleStreak + 1, 4);
+        nextDelay = Math.min(2500 * Math.pow(1.6, idleStreak), 15000);
+      }
+      scheduleNext(nextDelay);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        idleStreak = 0;
+        clearTimeout(timeoutId);
+        pollAgentMessages();
+      } else {
+        clearTimeout(timeoutId);
       }
     };
 
-    const interval = setInterval(pollAgentMessages, 2500);
+    document.addEventListener("visibilitychange", handleVisibility);
+    if (document.visibilityState !== "hidden") {
+      scheduleNext(2500);
+    }
     return () => {
       isMounted = false;
-      clearInterval(interval);
+      clearTimeout(timeoutId);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [ticketId, session, open, lastMsgId]);
+  }, [ticketId, session, open]);
 
 
   async function send(e, overrideText, retryRequestId = null) {
@@ -360,7 +418,7 @@ export default function ChatWidget({ session, onBillingChange }) {
         const data = await res.json().catch(() => ({}));
         const msg = res.status === 401
           ? "Your session expired. Please log in again."
-          : data.detail || "Something went wrong. Please try again.";
+          : formatApiError(data, "Something went wrong. Please try again.");
         setErrorRetry({ message: t, requestId: localId, error: msg });
         patchBot(() => ({ from: "bot", text: msg, createdAt: new Date().toISOString() }));
       } else {

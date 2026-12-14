@@ -5,14 +5,23 @@ const API_BASE =
     : "http://localhost:8001");
 
 export function getToken() {
-  return localStorage.getItem("supportpilot_token");
+  try {
+    return sessionStorage.getItem("supportpilot_token");
+  } catch {
+    return null;
+  }
 }
 
 export function setToken(token) {
-  if (token) {
-    localStorage.setItem("supportpilot_token", token);
-  } else {
+  try {
     localStorage.removeItem("supportpilot_token");
+    if (token) {
+      sessionStorage.setItem("supportpilot_token", token);
+    } else {
+      sessionStorage.removeItem("supportpilot_token");
+    }
+  } catch {
+    // Ignore storage unavailability
   }
 }
 

@@ -8,6 +8,7 @@ from collections import defaultdict
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,7 @@ _CHAT_WINDOW_SECONDS = 60
 _chat_history: dict[str, list[float]] = defaultdict(list)
 _chat_lock = threading.Lock()
 _last_cleanup_ts = 0.0
+_last_db_cleanup_ts = 0.0
 
 
 class ChatIn(BaseModel):
@@ -36,16 +38,27 @@ def _sse(event: dict) -> bytes:
     return f"data: {json.dumps(event)}\n\n".encode()
 
 
+def _should_run_db_cleanup(now: float) -> bool:
+    global _last_db_cleanup_ts
+    with _chat_lock:
+        if now - _last_db_cleanup_ts >= _CHAT_WINDOW_SECONDS:
+            _last_db_cleanup_ts = now
+            return True
+        return False
+
+
 def _check_rate_limit(user_id: str) -> None:
     """Enforces per-customer rate limit using Postgres persistence (survives restarts)
     with bounded in-memory fallback that prunes stale user entries."""
     global _last_cleanup_ts
     try:
+        should_prune = _should_run_db_cleanup(time.time())
         with pool.connection() as conn:
-            conn.execute(
-                "delete from chat_rate_limits where created_at < now() - make_interval(secs => %s)",
-                (_CHAT_WINDOW_SECONDS * 2,),
-            )
+            if should_prune:
+                conn.execute(
+                    "delete from chat_rate_limits where created_at < now() - make_interval(secs => %s)",
+                    (_CHAT_WINDOW_SECONDS * 2,),
+                )
             cnt = conn.execute(
                 "select count(*) as n from chat_rate_limits "
                 "where user_id = %s and created_at > now() - make_interval(secs => %s)",
@@ -89,7 +102,7 @@ def _check_rate_limit(user_id: str) -> None:
 
 @router.post("/message")
 async def send_message(body: ChatIn, user=Depends(current_user)):
-    _check_rate_limit(str(user["id"]))
+    await run_in_threadpool(_check_rate_limit, str(user["id"]))
 
     # user_id and user_email come strictly from the verified login token, never request body
     # Stable request_id ensures retries to SupportPilot never create duplicate tickets/messages
@@ -215,7 +228,7 @@ class ChatConfirmIn(BaseModel):
 @router.get("/context")
 async def get_chat_context(user=Depends(current_user)):
     """Returns backend-authorized billing, active ticket, and pending approval context for Smart Welcome & Cards."""
-    billing_info = get_billing_summary(user)
+    billing_info = await run_in_threadpool(get_billing_summary, user)
     sp_ctx = {"customer_linked": False, "recent_tickets": [], "pending_approvals": []}
     async with httpx.AsyncClient(timeout=10) as client:
         try:

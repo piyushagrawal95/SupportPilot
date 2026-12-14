@@ -63,7 +63,8 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
-    if (!recovery && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!recovery && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       setMsg({ ok: false, text: "Please enter a valid email address." });
       return;
     }
@@ -98,7 +99,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
       }
     } else if (mode === "signup") {
       ({ error } = await supabase.auth.signUp({
-        email,
+        email: normalizedEmail,
         password,
         options: {
           data:{full_name:fullName.trim()},
@@ -109,7 +110,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
         setMsg({ ok: true, text: "If you are new, a new confirmation link has been sent to your email.If you already have an account, please sign in." });
       }
     } else if (mode === "forgot") {
-      ({ error } = await supabase.auth.resetPasswordForEmail(email, {
+      ({ error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
         redirectTo: window.location.origin,
         ...(captchaToken ? { captchaToken } : {}),
       }));
@@ -119,7 +120,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
     } else {
       markFreshChatOnLogin();
       ({ error } = await supabase.auth.signInWithPassword({
-        email,
+        email: normalizedEmail,
         password,
         options: captchaToken ? { captchaToken } : undefined,
       }));

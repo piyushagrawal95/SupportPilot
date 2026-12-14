@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "openai/gpt-oss-120b"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+    db_pool_min_size: int = 1
+    db_pool_max_size: int = 8
+    db_pool_timeout: float = 10.0
 
 def assert_stripe_test_key(key: str) -> None:
     """Brief rule: Stripe TEST keys only; refuse startup on live or invalid keys."""

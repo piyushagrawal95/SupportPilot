@@ -143,6 +143,13 @@ def _perform_sync_checks(pool):
     email_jobs: list[dict] = []
 
     with pool.connection() as conn:
+        # Coordinate multi-instance schedulers via Postgres transaction advisory lock
+        lock_row = conn.execute(
+            "select pg_try_advisory_xact_lock(hashtext('supportpilot_scheduler_sync')) as locked"
+        ).fetchone()
+        if isinstance(lock_row, dict) and "locked" in lock_row and not lock_row["locked"]:
+            return
+
         # 1. Check live chat 2-minute timeouts
         timed_out_tickets = conn.execute(
             """

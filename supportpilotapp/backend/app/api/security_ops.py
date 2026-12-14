@@ -147,8 +147,8 @@ def system_health(_: dict = Depends(require_roles(["admin"]))):
     try:
         stripe.Account.retrieve()
         stripe_ok = True
-    except Exception as e:
-        stripe_err = str(e)
+    except Exception:
+        stripe_err = "Payment provider check failed"
 
     return {
         "database_ok": db_ok,

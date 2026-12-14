@@ -13,6 +13,7 @@ import {
 import NotesWorkspace from "./components/NotesWorkspace";
 import {
   AccountModal,
+  AiAssistPreviewModal,
   AiGeneratorModal,
   LegalModal,
   ProPromptModal,
@@ -20,6 +21,7 @@ import {
 import { initCloudNotesScrollReveal } from "./utils/scrollReveal";
 import { useIdleLogout } from "./hooks/useIdleLogout";
 import { fetchSubscriptionWithRetry } from "./utils/subscriptionStatus";
+import { formatApiError } from "./utils/apiError";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -105,6 +107,7 @@ export default function App() {
   // In-Editor AI Assist state
   const [aiAssistOpen, setAiAssistOpen] = useState(false);
   const [aiAssisting, setAiAssisting] = useState(false);
+  const [aiAssistPreview, setAiAssistPreview] = useState(null); // { noteId, action, originalBody, proposedBody }
 
   // Guest demo state
   const [guestTitle, setGuestTitle] = useState("⚡ Welcome to CloudNotes");
@@ -114,6 +117,10 @@ export default function App() {
 
   const notesRef = useRef(notes);
   const selectedNoteIdRef = useRef(selectedNoteId);
+  const sessionRef = useRef(session);
+  const draftRef = useRef({ noteId: null, title: "", body: "" });
+  const autosaveTimerRef = useRef(null);
+  const saveSeqRef = useRef({});
   const wasLoggedOutRef = useRef(false);
 
   useEffect(() => {
@@ -123,6 +130,14 @@ export default function App() {
   useEffect(() => {
     selectedNoteIdRef.current = selectedNoteId;
   }, [selectedNoteId]);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
+    draftRef.current = { noteId: selectedNoteId, title: editTitle, body: editBody };
+  }, [selectedNoteId, editTitle, editBody]);
 
   useEffect(() => {
     return initCloudNotesScrollReveal();
@@ -238,7 +253,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const checkoutParam = new URLSearchParams(window.location.search).get("checkout");
+    const params = new URLSearchParams(window.location.search);
+    const checkoutParam = params.get("checkout");
+    if (checkoutParam) {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("checkout");
+      window.history.replaceState({}, "", cleanUrl.toString());
+    }
     let active = true;
     Promise.resolve().then(() => {
       if (active) {
@@ -249,6 +270,16 @@ export default function App() {
       active = false;
     };
   }, [session, refreshSubscription]);
+
+  useEffect(() => {
+    const handlePageShow = (event) => {
+      if (event.persisted) {
+        setBusy(false);
+      }
+    };
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, []);
 
   const cancelEndDate =
     subscription.cancel_at_period_end && subscription.current_period_end
@@ -308,7 +339,69 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [searchQuery, session]);
 
+  const saveNoteDraft = useCallback(async (noteId, title, body, { keepalive = false } = {}) => {
+    const activeSession = sessionRef.current;
+    if (!activeSession || !noteId) return false;
+    const seq = (saveSeqRef.current[noteId] || 0) + 1;
+    saveSeqRef.current[noteId] = seq;
+    if (selectedNoteIdRef.current === noteId) {
+      setSaveStatus("saving");
+    }
+    try {
+      const res = await fetch(`${API}/notes/${noteId}`, {
+        method: "PUT",
+        keepalive,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${activeSession.access_token}`,
+        },
+        body: JSON.stringify({ title, body }),
+      });
+      if (seq !== saveSeqRef.current[noteId]) return false;
+      if (res.ok) {
+        const updated = await res.json();
+        setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+        if (selectedNoteIdRef.current === noteId) {
+          setSaveStatus("saved");
+        }
+        return true;
+      }
+      const err = await res.json().catch(() => ({}));
+      if (selectedNoteIdRef.current === noteId) {
+        setSaveStatus("error");
+      }
+      if (res.status === 403 && err.detail?.code === "pro_required") {
+        setProPrompt({
+          title: "Pro Feature Required",
+          message: formatApiError(err, "This feature requires CloudNotes Pro."),
+        });
+      }
+      return false;
+    } catch {
+      if (seq === saveSeqRef.current[noteId] && selectedNoteIdRef.current === noteId) {
+        setSaveStatus("error");
+      }
+      return false;
+    }
+  }, []);
+
+  const flushPendingSave = useCallback((options = {}) => {
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    const { noteId, title, body } = draftRef.current;
+    if (!noteId || !sessionRef.current) return;
+    const currentNote = notesRef.current.find((n) => n.id === noteId);
+    if (!currentNote) return;
+    if (currentNote.title === title && currentNote.body === body) return;
+    saveNoteDraft(noteId, title, body, options);
+  }, [saveNoteDraft]);
+
   function selectNote(note) {
+    if (!note || note.id === selectedNoteIdRef.current) return;
+    flushPendingSave();
+    draftRef.current = { noteId: note.id, title: note.title, body: note.body };
     setSelectedNoteId(note.id);
     setEditTitle(note.title);
     setEditBody(note.body);
@@ -317,7 +410,7 @@ export default function App() {
     setSaveStatus("saved");
   }
 
-  // Autosave with 800ms debounce
+  // Autosave with 800ms debounce, plus reliable flush on tab hide / unload
   useEffect(() => {
     if (!session || !selectedNoteId) return;
 
@@ -329,40 +422,36 @@ export default function App() {
     }
 
     setSaveStatus("saving");
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(`${API}/notes/${selectedNoteId}`, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            title: editTitle,
-            body: editBody,
-          }),
-        });
-        if (res.ok) {
-          const updated = await res.json();
-          setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-          setSaveStatus("saved");
-        } else {
-          const err = await res.json().catch(() => ({}));
-          setSaveStatus("error");
-          if (res.status === 403 && err.detail?.code === "pro_required") {
-            setProPrompt({
-              title: "Pro Feature Required",
-              message: err.detail.message || "This feature requires CloudNotes Pro.",
-            });
-          }
-        }
-      } catch {
-        setSaveStatus("error");
-      }
+    const timer = setTimeout(() => {
+      autosaveTimerRef.current = null;
+      saveNoteDraft(selectedNoteId, editTitle, editBody);
     }, 800);
+    autosaveTimerRef.current = timer;
 
-    return () => clearTimeout(timer);
-  }, [editTitle, editBody, selectedNoteId, session]);
+    return () => {
+      clearTimeout(timer);
+      if (autosaveTimerRef.current === timer) {
+        autosaveTimerRef.current = null;
+      }
+    };
+  }, [editTitle, editBody, selectedNoteId, session, saveNoteDraft]);
+
+  useEffect(() => {
+    const onUnloadFlush = () => flushPendingSave({ keepalive: true });
+    const onVisibilityFlush = () => {
+      if (document.visibilityState === "hidden") {
+        flushPendingSave({ keepalive: true });
+      }
+    };
+    window.addEventListener("pagehide", onUnloadFlush);
+    window.addEventListener("beforeunload", onUnloadFlush);
+    document.addEventListener("visibilitychange", onVisibilityFlush);
+    return () => {
+      window.removeEventListener("pagehide", onUnloadFlush);
+      window.removeEventListener("beforeunload", onUnloadFlush);
+      document.removeEventListener("visibilitychange", onVisibilityFlush);
+    };
+  }, [flushPendingSave]);
 
   async function handleCreateNote() {
     if (!session) {
@@ -500,7 +589,8 @@ export default function App() {
       });
       return;
     }
-    const updatedTags = [...editTags, clean];
+    const prevTags = editTags;
+    const updatedTags = [...prevTags, clean];
     setEditTags(updatedTags);
     setTagInput("");
     try {
@@ -516,17 +606,17 @@ export default function App() {
         const updated = await res.json();
         setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
       } else {
-        const data = await res.json();
-        setEditTags(editTags);
+        const data = await res.json().catch(() => ({}));
+        setEditTags(prevTags);
         if (res.status === 403 && data.detail?.code === "pro_required") {
           setProPrompt({
             title: "Pro Feature Required",
-            message: data.detail.message || "Tags are a Pro feature.",
+            message: formatApiError(data, "Tags are a Pro feature."),
           });
         }
       }
     } catch {
-      setEditTags(editTags);
+      setEditTags(prevTags);
     }
   }
 
@@ -538,7 +628,8 @@ export default function App() {
       });
       return;
     }
-    const updatedTags = editTags.filter((t) => t !== tagToRemove);
+    const prevTags = editTags;
+    const updatedTags = prevTags.filter((t) => t !== tagToRemove);
     setEditTags(updatedTags);
     try {
       const res = await fetch(`${API}/notes/${selectedNoteId}`, {
@@ -552,8 +643,20 @@ export default function App() {
       if (res.ok) {
         const updated = await res.json();
         setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setEditTags(prevTags);
+        if (res.status === 403 && data.detail?.code === "pro_required") {
+          setProPrompt({
+            title: "Pro Feature Required",
+            message: formatApiError(data, "Tags are a Pro feature."),
+          });
+        } else {
+          setNotice({ tone: "warn", text: formatApiError(data, "Could not update tags. Please try again.") });
+        }
       }
     } catch {
+      setEditTags(prevTags);
       setNotice({ tone: "warn", text: "Something went wrong. Please try again." });
     }
   }
@@ -640,7 +743,7 @@ export default function App() {
             "Free tier allows up to 10 notes. Upgrade to CloudNotes Pro for unlimited AI-generated notes.",
         });
       } else {
-        setAiError(data.detail || "Failed to generate note with AI. Please try again.");
+        setAiError(formatApiError(data, "Failed to generate note with AI. Please try again."));
       }
     } catch {
       setAiError("Could not connect to AI Copilot. Please check your network.");
@@ -652,13 +755,15 @@ export default function App() {
   async function handleAIAssist(action) {
     if (!session || !selectedNoteId) return;
     if (!editBody.trim()) {
-      alert("Please write or paste some content in the note first!");
+      setNotice({ tone: "warn", text: "Please write or paste some content in the note first!" });
       return;
     }
 
+    const targetNoteId = selectedNoteId;
+    const targetTitle = editTitle;
+    const originalBody = editBody;
     setAiAssisting(true);
     setAiAssistOpen(false);
-    setSaveStatus("saving");
 
     try {
       const res = await fetchWithTimeout(`${API}/notes/ai-assist`, {
@@ -668,47 +773,66 @@ export default function App() {
           Authorization: `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({
-          content: editBody,
+          content: originalBody,
           action: action,
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.result) {
-        let newBody = editBody;
+        let proposedBody = originalBody;
         if (action === "summarize") {
-          newBody = `> **⚡ AI Executive Summary**\n${data.result}\n\n---\n\n${editBody}`;
+          proposedBody = `> **⚡ AI Executive Summary**\n${data.result}\n\n---\n\n${originalBody}`;
         } else if (action === "action_items") {
-          newBody = `${editBody}\n\n---\n\n### ✅ Action Items Checklist\n${data.result}`;
+          proposedBody = `${originalBody}\n\n---\n\n### ✅ Action Items Checklist\n${data.result}`;
         } else {
-          newBody = data.result;
+          proposedBody = data.result;
         }
-
-        setEditBody(newBody);
-
-        const saveRes = await fetch(`${API}/notes/${selectedNoteId}`, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({ body: newBody }),
+        setAiAssistPreview({
+          noteId: targetNoteId,
+          title: targetTitle,
+          action,
+          originalBody,
+          proposedBody,
         });
-        if (saveRes.ok) {
-          const updated = await saveRes.json();
-          setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-          setSaveStatus("saved");
-        } else {
-          setSaveStatus("error");
-        }
       } else {
-        setSaveStatus("error");
+        setNotice({
+          tone: "warn",
+          text: formatApiError(data, "AI Assist could not complete safely. Your note was kept unchanged."),
+        });
       }
     } catch {
-      setSaveStatus("error");
+      setNotice({
+        tone: "warn",
+        text: "Could not reach AI Assist right now. Your note was kept unchanged.",
+      });
     } finally {
       setAiAssisting(false);
     }
+  }
+
+  async function confirmAiAssistPreview() {
+    if (!aiAssistPreview) return;
+    const { noteId, title, originalBody, proposedBody } = aiAssistPreview;
+    setAiAssistPreview(null);
+    if (selectedNoteIdRef.current === noteId) {
+      setEditBody(proposedBody);
+      draftRef.current = { noteId, title, body: proposedBody };
+    }
+    await saveNoteDraft(noteId, title, proposedBody);
+    setNotice({
+      tone: "ok",
+      text: "AI changes applied to your note.",
+      actionLabel: "Undo",
+      onAction: async () => {
+        if (selectedNoteIdRef.current === noteId) {
+          setEditBody(originalBody);
+          draftRef.current = { noteId, title, body: originalBody };
+        }
+        await saveNoteDraft(noteId, title, originalBody);
+        setNotice({ tone: "info", text: "Restored your original note before AI Assist." });
+      },
+    });
   }
 
   async function subscribe() {
@@ -733,7 +857,7 @@ export default function App() {
         window.location.assign(data.url);
         return;
       }
-      setNotice({ tone: "warn", text: data.detail || "Could not initiate checkout. Please try again." });
+      setNotice({ tone: "warn", text: formatApiError(data, "Could not initiate checkout. Please try again.") });
     } catch {
       setNotice({ tone: "warn", text: "Could not reach billing server. Please try again in a moment." });
     }
@@ -903,6 +1027,12 @@ export default function App() {
         aiError={aiError}
         onGenerate={handleGenerateNoteWithAI}
         onClose={() => setAiModalOpen(false)}
+      />
+
+      <AiAssistPreviewModal
+        preview={aiAssistPreview}
+        onConfirm={confirmAiAssistPreview}
+        onCancel={() => setAiAssistPreview(null)}
       />
 
       <ChatWidget

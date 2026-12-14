@@ -51,7 +51,7 @@ def login(req: LoginRequest, request: Request, response: Response):
     client_ip = _client_ip(request)
     rate_key = f"{email}:{client_ip}"
 
-    _check_login_rate_limit(rate_key, client_ip)
+    _check_login_rate_limit(rate_key, client_ip, email=email)
 
     with pool.connection() as conn:
         user = conn.execute(
@@ -117,7 +117,8 @@ def refresh_session(
         sess = conn.execute(
             "select s.id, s.staff_user_id, s.expires_at, s.revoked_at, "
             "u.auth_user_id, u.email, u.name, u.role, u.availability, "
-            "coalesce(u.session_version, 1) as session_version "
+            "coalesce(u.session_version, 1) as session_version, "
+            "coalesce(u.is_active, true) as is_active "
             "from staff_sessions s join staff_users u on u.id = s.staff_user_id "
             "where s.refresh_token_hash = %s",
             (r_hash,),
@@ -125,6 +126,8 @@ def refresh_session(
         now = datetime.now(timezone.utc)
         if not sess or sess["revoked_at"] is not None:
             raise HTTPException(status_code=401, detail="Session expired or revoked")
+        if not sess.get("is_active", True):
+            raise HTTPException(status_code=401, detail="User account no longer exists or has been deactivated")
         exp = sess["expires_at"]
         if exp.tzinfo is None:
             exp = exp.replace(tzinfo=timezone.utc)

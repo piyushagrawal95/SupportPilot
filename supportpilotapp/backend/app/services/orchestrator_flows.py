@@ -378,8 +378,25 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: 
             ]
         })
 
-    wants_imm = bool(getattr(u, "wants_immediate_cancel", False)) or orch.detect_immediate_cancel(customer_reason)
-    wants_period_end = orch.detect_period_end_cancel(customer_reason) and not wants_imm
+    det_imm = orch.detect_immediate_cancel(customer_reason)
+    det_period_end = orch.detect_period_end_cancel(customer_reason)
+    llm_imm = bool(getattr(u, "wants_immediate_cancel", False))
+
+    # Ambiguous or conflicting cancellation timing: ask customer instead of risking an unintended immediate cancel/refund
+    if r.intent == "cancel_subscription" and (
+        (det_imm and det_period_end)
+        or (llm_imm and det_period_end and not det_imm)
+    ):
+        yield orch._end(
+            ticket_id,
+            "Just to make sure I process your cancellation the way you prefer — should I schedule it for the end of your current billing period (keeping Pro access until then), or cancel immediately right now?",
+            "waiting_for_customer",
+            use_case=r.use_case,
+        )
+        return
+
+    wants_imm = det_imm or llm_imm
+    wants_period_end = det_period_end and not wants_imm
     target_period = getattr(u, "target_period", "latest") if u else "latest"
     requested_amount_cents = (
         getattr(u, "requested_amount_cents", None) if u else None
@@ -414,7 +431,7 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: 
             except stripe.StripeError as e:
                 yield orch._end(
                     ticket_id,
-                    f"I couldn't verify your subscription status with Stripe right now ({e}). I've transferred this to our support team to assist you.",
+                    "I couldn't verify your subscription status with Stripe right now. I've transferred this to our support team to assist you.",
                     "needs_human",
                     use_case="cancellation",
                     handoff_reason=f"stripe verification failed: {e}",
@@ -516,7 +533,7 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: 
                 return
             yield orch._end(
                 ticket_id,
-                f"We encountered an issue while processing your cancellation ({res.reason}). I have transferred this to our support team to complete manually for you.",
+                "We encountered an issue while processing your cancellation. I have transferred this to our support team to complete manually for you.",
                 "needs_human",
                 use_case="cancellation",
                 handoff_reason=f"cancellation {res.status}: {res.reason}",
@@ -529,7 +546,7 @@ def _handle_refund(ticket_id: int, user_id: str, r, u=None, *, customer_reason: 
         except stripe.StripeError as e:
             yield orch._end(
                 ticket_id,
-                f"We could not verify your subscription status with Stripe right now ({e}). I have transferred this to our support team to confirm and follow up with you.",
+                "We could not verify your subscription status with Stripe right now. I have transferred this to our support team to confirm and follow up with you.",
                 "needs_human",
                 use_case="cancellation",
                 handoff_reason=f"stripe verification failed after cancellation: {e}",

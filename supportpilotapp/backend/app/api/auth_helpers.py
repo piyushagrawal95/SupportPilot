@@ -1,8 +1,10 @@
 import hashlib
+import hmac
+import ipaddress
+import os
 import secrets
 import threading
 import time
-import hmac
 from collections import defaultdict
 from typing import Literal
 
@@ -18,12 +20,14 @@ from app.core.security import (
 PBKDF2_ITERATIONS = 600000
 
 _LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
+_EMAIL_LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
 _LOGIN_LOCK = threading.Lock()
 _RESET_MAX = 3
 _RESET_IP_MAX = 10
 _RESET_WINDOW_SECONDS = 900
 _MAX_LOGIN_ATTEMPTS = 5
 _MAX_LOGIN_IP_ATTEMPTS = 20
+_MAX_LOGIN_EMAIL_ATTEMPTS = 8
 _LOGIN_WINDOW_SECONDS = 300  # 5 minutes lockout window
 
 
@@ -32,13 +36,61 @@ def _auth_mod():
     return auth_mod
 
 
+def _normalize_ip(raw: str | None) -> str | None:
+    candidate = (raw or "").strip()
+    if not candidate:
+        return None
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
+
+
+def _trusted_proxy_ips() -> set[str]:
+    raw = getattr(_auth_mod().settings, "trusted_proxies", "127.0.0.1,::1") or ""
+    return {p.strip() for p in raw.split(",") if p.strip()}
+
+
+def _is_trusted_proxy_peer(peer_ip: str) -> bool:
+    if not peer_ip:
+        return False
+    if peer_ip in _trusted_proxy_ips():
+        return True
+    if os.environ.get("RENDER"):
+        try:
+            ip_obj = ipaddress.ip_address(peer_ip)
+            return ip_obj.is_private or ip_obj.is_loopback
+        except ValueError:
+            return False
+    return False
+
+
 def _client_ip(request: Request | None) -> str:
+    """Resolves the real client IP without trusting spoofable X-Forwarded-For from direct callers."""
     if request is None:
         return "unknown"
-    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    if xff:
-        return xff[:128]
-    return request.client.host if request.client else "unknown"
+    peer = (request.client.host if request.client else "") or "unknown"
+    peer_norm = _normalize_ip(peer) or peer[:128]
+    if not _is_trusted_proxy_peer(peer_norm):
+        return peer_norm[:128]
+
+    xff_header = request.headers.get("x-forwarded-for") or ""
+    if xff_header:
+        trusted = _trusted_proxy_ips()
+        hops = [h.strip() for h in xff_header.split(",") if h.strip()]
+        # Walk right-to-left skipping trusted proxy hops so attacker-prepended left IPs cannot bypass limits
+        for hop in reversed(hops):
+            norm = _normalize_ip(hop)
+            if norm is None:
+                continue
+            if norm in trusted:
+                continue
+            return norm[:128]
+        for hop in reversed(hops):
+            norm = _normalize_ip(hop)
+            if norm is not None:
+                return norm[:128]
+    return peer_norm[:128]
 
 
 class LoginRequest(BaseModel):
@@ -175,8 +227,9 @@ def _clear_auth_cookies(response: Response | None) -> None:
     response.delete_cookie("sp_refresh", path="/api/auth")
 
 
-def _check_login_rate_limit(rate_key: str, client_ip: str = "unknown") -> None:
+def _check_login_rate_limit(rate_key: str, client_ip: str = "unknown", email: str | None = None) -> None:
     auth_mod = _auth_mod()
+    norm_email = (email or (rate_key.rsplit(":", 1)[0] if ":" in rate_key else "")).strip().lower()
     now_ts = time.time()
     try:
         with auth_mod.pool.connection() as conn:
@@ -184,17 +237,19 @@ def _check_login_rate_limit(rate_key: str, client_ip: str = "unknown") -> None:
                 """
                 select
                     count(*) filter (where rate_key = %s) as key_cnt,
-                    count(*) filter (where ip_address = %s) as ip_cnt
+                    count(*) filter (where ip_address = %s) as ip_cnt,
+                    count(*) filter (where lower(email) = %s) as email_cnt
                 from login_attempts
                 where success = false
                   and created_at > now() - make_interval(secs => %s)
-                  and (rate_key = %s or ip_address = %s)
+                  and (rate_key = %s or ip_address = %s or lower(email) = %s)
                 """,
-                (rate_key, client_ip, _LOGIN_WINDOW_SECONDS, rate_key, client_ip),
+                (rate_key, client_ip, norm_email, _LOGIN_WINDOW_SECONDS, rate_key, client_ip, norm_email),
             ).fetchone()
             if row and (
                 int(row.get("key_cnt") or 0) >= _MAX_LOGIN_ATTEMPTS
                 or int(row.get("ip_cnt") or 0) >= _MAX_LOGIN_IP_ATTEMPTS
+                or (norm_email and int(row.get("email_cnt") or 0) >= _MAX_LOGIN_EMAIL_ATTEMPTS)
             ):
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -207,19 +262,26 @@ def _check_login_rate_limit(rate_key: str, client_ip: str = "unknown") -> None:
 
     with _LOGIN_LOCK:
         recent = [t for t in _LOGIN_ATTEMPTS[rate_key] if now_ts - t < _LOGIN_WINDOW_SECONDS]
-        if len(recent) >= _MAX_LOGIN_ATTEMPTS:
+        recent_email = [t for t in _EMAIL_LOGIN_ATTEMPTS[norm_email] if now_ts - t < _LOGIN_WINDOW_SECONDS] if norm_email else []
+        if len(recent) >= _MAX_LOGIN_ATTEMPTS or (norm_email and len(recent_email) >= _MAX_LOGIN_EMAIL_ATTEMPTS):
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="Too many failed login attempts. Please wait 5 minutes before trying again.",
             )
         _LOGIN_ATTEMPTS[rate_key] = recent
+        if norm_email:
+            _EMAIL_LOGIN_ATTEMPTS[norm_email] = recent_email
 
 
 def _record_login_failure(rate_key: str, email: str, client_ip: str) -> None:
     auth_mod = _auth_mod()
+    norm_email = (email or "").strip().lower()
+    now_ts = time.time()
     with _LOGIN_LOCK:
-        _LOGIN_ATTEMPTS[rate_key].append(time.time())
-        recent_mem = [t for t in _LOGIN_ATTEMPTS[rate_key] if time.time() - t < _LOGIN_WINDOW_SECONDS]
+        _LOGIN_ATTEMPTS[rate_key].append(now_ts)
+        if norm_email:
+            _EMAIL_LOGIN_ATTEMPTS[norm_email].append(now_ts)
+        recent_mem = [t for t in _LOGIN_ATTEMPTS[rate_key] if now_ts - t < _LOGIN_WINDOW_SECONDS]
         mem_cnt = len(recent_mem)
 
     db_cnt = mem_cnt

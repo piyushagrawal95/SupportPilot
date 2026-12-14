@@ -322,3 +322,70 @@ export function AiGeneratorModal({
     </div>
   );
 }
+
+export function AiAssistPreviewModal({ preview, onConfirm, onCancel }) {
+  if (!preview) return null;
+  const actionLabels = {
+    polish: "Polish & Fix Grammar",
+    expand: "Expand Details",
+    summarize: "Add Executive Summary",
+    action_items: "Extract Action Items",
+  };
+  return (
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="flex min-h-full items-center justify-center p-4">
+        <div className="my-auto bg-white border border-line rounded-3xl p-6 sm:p-8 max-w-3xl w-full shadow-2xl space-y-5">
+          <div className="flex items-center justify-between border-b border-line pb-4">
+            <div>
+              <h3 className="font-display text-lg font-bold text-ink">
+                Review AI Assist Changes
+              </h3>
+              <p className="text-xs text-muted">
+                {actionLabels[preview.action] || preview.action} — preview before updating your note
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onCancel}
+              className="text-muted hover:text-ink text-sm p-1.5 rounded-full hover:bg-paper transition"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-1.5">
+              <p className="font-bold text-muted uppercase tracking-wide text-[10px]">Current Note</p>
+              <pre className="whitespace-pre-wrap break-words bg-paper border border-line rounded-xl p-3 max-h-72 overflow-y-auto font-sans text-ink/80 leading-relaxed">
+                {preview.originalBody}
+              </pre>
+            </div>
+            <div className="space-y-1.5">
+              <p className="font-bold text-purple-700 uppercase tracking-wide text-[10px]">AI Proposal</p>
+              <pre className="whitespace-pre-wrap break-words bg-purple-50/50 border border-purple-200 rounded-xl p-3 max-h-72 overflow-y-auto font-sans text-ink leading-relaxed">
+                {preview.proposedBody}
+              </pre>
+            </div>
+          </div>
+
+          <div className="pt-2 flex items-center justify-end gap-3 border-t border-line/60">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-4 py-2.5 rounded-xl border border-line text-xs font-semibold text-muted hover:text-ink transition cursor-pointer"
+            >
+              Keep Original
+            </button>
+            <button
+              type="button"
+              onClick={onConfirm}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-xs transition shadow-md shadow-purple-500/20 cursor-pointer"
+            >
+              Apply to Note
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

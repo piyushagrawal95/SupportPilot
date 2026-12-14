@@ -199,8 +199,11 @@ def update_settings(
         params.append(cleaned_model)
     if body.llm_base_url is not None:
         cleaned_url = body.llm_base_url.strip().rstrip("/") or None
-        if cleaned_url and not cleaned_url.startswith("https://"):
-            raise HTTPException(status_code=400, detail="LLM base URL must start with https://")
+        if cleaned_url:
+            try:
+                cleaned_url = llm.validate_llm_base_url(cleaned_url)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
         updates.append("llm_base_url = %s")
         params.append(cleaned_url)
 
