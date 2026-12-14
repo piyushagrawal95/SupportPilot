@@ -24,11 +24,14 @@ export default function TestSuiteView() {
     runSuite();
   }, []);
 
+  const totalScenarios = suiteData?.total ?? 34;
+
   const categories = [
-    { id: "all", label: "All Tests (33)" },
+    { id: "all", label: `All Tests (${totalScenarios})` },
     { id: "duplicate_charge", label: "Duplicate Charges" },
     { id: "refund", label: "Standard Refunds" },
     { id: "cancellation", label: "Cancellations" },
+    { id: "failed_payment", label: "Failed Payments" },
     { id: "limits", label: "Limits & Caps" },
     { id: "safety", label: "Kill Switch & Modes" },
     { id: "always_human", label: "Disputes & Account Deletion" },
@@ -51,7 +54,7 @@ export default function TestSuiteView() {
             <span className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-[#635BFF]">
               <FlaskConical className="h-4.5 w-4.5" />
             </span>
-            <span>33-Scenario Automated Verification Suite</span>
+            <span>{totalScenarios}-Scenario Automated Verification Suite</span>
           </h1>
           <p className="text-xs text-[#64748B] mt-1">
             Regression guard across all 5 billing use cases, adversarial prompt injections, financial caps, and live hand-offs.
@@ -120,7 +123,7 @@ export default function TestSuiteView() {
       {/* Test Scenarios Table */}
       <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
         {running && !suiteData ? (
-          <LoadingState message="Executing 33 verification scenarios — please wait a moment…" />
+          <LoadingState message={`Executing ${totalScenarios} verification scenarios — please wait a moment…`} />
         ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs min-w-[760px]">
