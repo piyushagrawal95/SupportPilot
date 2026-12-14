@@ -228,7 +228,7 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
     agent_offline_release = False
     with pool.connection() as conn:
         t = conn.execute(
-            "select t.id, t.status, t.customer_ref, t.assigned_agent_id, "
+            "select t.id, t.status, t.customer_ref, t.assigned_agent_id, t.handoff_reason, "
             "coalesce((select ai_enabled from settings where id=1), true) as ai_enabled "
             "from tickets t where t.id=%s",
             (ticket_id,),
@@ -256,6 +256,22 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
             conn.execute("update tickets set assigned_agent_id = null, updated_at = now() where id = %s", (ticket_id,))
             _log(conn, ticket_id, "agent_offline_release", "system", {"previous_agent_id": t["assigned_agent_id"]})
             agent_offline_release = True
+
+        # If this ticket was queued only because AI was switched OFF (and no human agent claimed it),
+        # resume normal AI handling as soon as AI is switched back ON.
+        if (
+            ai_enabled
+            and not agent_offline_release
+            and t.get("assigned_agent_id") is None
+            and t["status"] in ("waiting_for_agent", "needs_human")
+            and t.get("handoff_reason") == "AI is switched off by admin"
+        ):
+            conn.execute(
+                "update tickets set status='open', handoff_reason=null, updated_at=now() where id=%s",
+                (ticket_id,),
+            )
+            _log(conn, ticket_id, "ai_resumed", "system", {"previous_status": t["status"]})
+            t = {**t, "status": "open", "handoff_reason": None}
 
         current_history = msgs[:-1]
         prior_history = []

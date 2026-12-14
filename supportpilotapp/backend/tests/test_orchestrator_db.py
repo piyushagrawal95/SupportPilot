@@ -177,10 +177,19 @@ def test_kill_switch_sends_everything_to_humans(db, customer, world):
     with db.connection() as c:
         c.execute("update settings set ai_enabled=false where id=1")
     world.duplicate_pair(2000)
-    reply = last_reply(say(customer, "charged twice"))
+    ev_off = say(customer, "charged twice")
+    reply = last_reply(ev_off)
+    tid = ev_off[0]["ticket_id"]
     assert reply["ticket_status"] in ("needs_human", "waiting_for_agent")
     assert world.refunds == []
     assert world.understand_calls == 0
+
+    # Turning AI back ON should let the customer continue in the same unassigned chat
+    with db.connection() as c:
+        c.execute("update settings set ai_enabled=true where id=1")
+    reply_on = last_reply(say(customer, "charged twice", tid))
+    assert reply_on["ticket_status"] == "resolved_by_ai"
+    assert len(world.refunds) == 1
 
 
 def test_second_message_on_waiting_ticket_is_not_reprocessed(db, customer, world):

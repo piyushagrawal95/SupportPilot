@@ -472,3 +472,83 @@ def test_confirm_action_reactivate_respects_ai_off_no_stripe_mutation(mocker):
     modify_mock.assert_not_called()
     req_approval_mock.assert_called_once()
     assert res["ticket_status"] == "waiting_for_approval"
+
+
+def test_ai_resumed_reopens_waiting_for_agent_from_kill_switch(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {
+            "id": 413,
+            "status": "waiting_for_agent",
+            "customer_ref": "u_cust",
+            "assigned_agent_id": None,
+            "handoff_reason": "AI is switched off by admin",
+            "ai_enabled": True,
+        },
+        {"n": 0},
+    ]
+    mock_conn.execute.return_value.fetchall.return_value = [
+        {"sender": "customer", "content": "Remove my scheduled cancellation"}
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.services.orchestrator.pool", mock_pool)
+
+    understand_mock = mocker.patch(
+        "app.services.orchestrator.understand",
+        return_value=Understanding(intents=["reactivate_subscription"], confirmed_reactivation=False),
+    )
+    mocker.patch("app.services.orchestrator._save_understanding")
+    react_mock = mocker.patch(
+        "app.services.orchestrator._handle_reactivation",
+        return_value=iter([{"type": "reply", "text": "Confirm?", "ticket_status": "open", "message_id": 10}]),
+    )
+    end_mock = mocker.patch("app.services.orchestrator._end")
+
+    events = list(orchestrator._run(413, session_email="cust@example.com"))
+
+    understand_mock.assert_called_once()
+    react_mock.assert_called_once()
+    end_mock.assert_not_called()
+    sqls = [str(c.args[0]).lower() for c in mock_conn.execute.call_args_list]
+    assert any("update tickets set status='open', handoff_reason=null" in s for s in sqls)
+    assert events[-1]["ticket_status"] == "open"
+
+
+def test_ai_on_does_not_hijack_customer_requested_waiting_for_agent(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {
+            "id": 414,
+            "status": "waiting_for_agent",
+            "customer_ref": "u_cust",
+            "assigned_agent_id": None,
+            "handoff_reason": "customer asked for a person",
+            "ai_enabled": True,
+        },
+        {"n": 0},
+    ]
+    mock_conn.execute.return_value.fetchall.return_value = [
+        {"sender": "customer", "content": "Remove my scheduled cancellation"}
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.services.orchestrator.pool", mock_pool)
+
+    mocker.patch(
+        "app.services.orchestrator.understand",
+        return_value=Understanding(intents=["reactivate_subscription"], confirmed_reactivation=False),
+    )
+    react_mock = mocker.patch("app.services.orchestrator._handle_reactivation")
+    end_mock = mocker.patch(
+        "app.services.orchestrator._end",
+        return_value={"type": "reply", "text": "connecting", "ticket_status": "waiting_for_agent", "message_id": 11},
+    )
+
+    events = list(orchestrator._run(414, session_email="cust@example.com"))
+
+    react_mock.assert_not_called()
+    end_mock.assert_called_once()
+    sqls = [str(c.args[0]).lower() for c in mock_conn.execute.call_args_list]
+    assert not any("update tickets set status='open'" in s for s in sqls)
+    assert events[-1]["ticket_status"] == "waiting_for_agent"
