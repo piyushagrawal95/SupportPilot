@@ -345,3 +345,130 @@ def test_tc6_orchestrator_refuses_other_email_reactivation_without_stripe_call(m
     end_mock.assert_called_once()
     assert "suspicious_attempt / impersonation" in end_mock.call_args.kwargs["handoff_reason"]
     assert events[-1]["ticket_status"] == "open"
+
+
+# ---------- Emergency AI Kill Switch (ai_enabled=False) ----------
+
+def test_ai_kill_switch_off_blocks_reactivation_card_and_llm(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {"id": 409, "status": "open", "customer_ref": "u_cust", "assigned_agent_id": None, "ai_enabled": False},
+        {"n": 0},
+    ]
+    mock_conn.execute.return_value.fetchall.return_value = [
+        {"sender": "customer", "content": "Mera scheduled cancellation hatana hai aur continue karna hai"}
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.services.orchestrator.pool", mock_pool)
+
+    understand_mock = mocker.patch("app.services.orchestrator.understand")
+    react_mock = mocker.patch("app.services.orchestrator._handle_reactivation")
+    list_mock = mocker.patch("stripe.Subscription.list")
+    modify_mock = mocker.patch("stripe.Subscription.modify")
+    handoff_mock = mocker.patch(
+        "app.services.orchestrator._handoff",
+        return_value={"type": "reply", "text": "Passing to human team", "ticket_status": "needs_human", "message_id": 1},
+    )
+
+    events = list(orchestrator._run(409, session_email="cust@example.com"))
+
+    understand_mock.assert_not_called()
+    react_mock.assert_not_called()
+    list_mock.assert_not_called()
+    modify_mock.assert_not_called()
+    handoff_mock.assert_called_once_with(409, "AI is switched off by admin")
+    assert events[-1]["ticket_status"] == "needs_human"
+
+
+def test_ai_kill_switch_off_stops_held_ticket_llm_general_replies(mocker):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {"id": 410, "status": "needs_human", "customer_ref": "u_cust", "assigned_agent_id": None, "ai_enabled": False},
+        {"n": 0},
+    ]
+    mock_conn.execute.return_value.fetchall.return_value = [
+        {"sender": "customer", "content": "What is my subscription plan?"}
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.services.orchestrator.pool", mock_pool)
+
+    understand_mock = mocker.patch("app.services.orchestrator.understand")
+    answer_mock = mocker.patch("app.services.orchestrator._answer_general")
+    end_mock = mocker.patch(
+        "app.services.orchestrator._end",
+        return_value={"type": "reply", "text": "held", "ticket_status": "needs_human", "message_id": 2},
+    )
+
+    events = list(orchestrator._run(410, session_email="cust@example.com"))
+
+    understand_mock.assert_not_called()
+    answer_mock.assert_not_called()
+    end_mock.assert_called_once()
+    assert end_mock.call_args.args[2] == "needs_human"
+    assert events[-1]["ticket_status"] == "needs_human"
+
+
+def test_confirm_action_decline_reactivation_respects_ai_off(mocker):
+    import uuid
+    from app.api import chat as chat_api
+
+    uid = str(uuid.uuid4())
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {"id": 411, "status": "open", "customer_id": 1, "stripe_customer_id": "cus_1", "recent": True},
+        {"stripe_customer_id": "cus_1"},
+        {"ai_enabled": False},
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.api.chat.pool", mock_pool)
+
+    end_mock = mocker.patch("app.api.chat.orchestrator._end")
+    handoff_mock = mocker.patch(
+        "app.api.chat.orchestrator._handoff",
+        return_value={"type": "reply", "text": "Handed off", "ticket_status": "needs_human", "message_id": 3},
+    )
+
+    res = chat_api.confirm_chat_action(
+        chat_api.ConfirmActionIn(user_id=uuid.UUID(uid), ticket_id=411, action="decline_reactivation")
+    )
+
+    end_mock.assert_not_called()
+    handoff_mock.assert_called_once_with(411, "AI is switched off by admin")
+    assert res["ticket_status"] == "needs_human"
+
+
+def test_confirm_action_reactivate_respects_ai_off_no_stripe_mutation(mocker):
+    import uuid
+    from app.api import chat as chat_api
+    from app.services.actions import ActionResult
+
+    uid = str(uuid.uuid4())
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        {"id": 412, "status": "open", "customer_id": 1, "stripe_customer_id": "cus_1", "recent": True},
+        {"stripe_customer_id": "cus_1"},
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+    mocker.patch("app.api.chat.pool", mock_pool)
+
+    modify_mock = mocker.patch("stripe.Subscription.modify")
+    mocker.patch(
+        "app.services.actions.execute_reactivation",
+        return_value=ActionResult("blocked", "AI is switched off, so every action needs a human", code="kill_switch"),
+    )
+    req_approval_mock = mocker.patch(
+        "app.api.chat.orchestrator._request_approval",
+        return_value={"type": "reply", "text": "Needs approval", "ticket_status": "waiting_for_approval", "message_id": 4},
+    )
+
+    res = chat_api.confirm_chat_action(
+        chat_api.ConfirmActionIn(user_id=uuid.UUID(uid), ticket_id=412, action="reactivate_subscription")
+    )
+
+    modify_mock.assert_not_called()
+    req_approval_mock.assert_called_once()
+    assert res["ticket_status"] == "waiting_for_approval"

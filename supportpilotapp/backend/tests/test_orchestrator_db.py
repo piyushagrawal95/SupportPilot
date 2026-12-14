@@ -178,7 +178,9 @@ def test_kill_switch_sends_everything_to_humans(db, customer, world):
         c.execute("update settings set ai_enabled=false where id=1")
     world.duplicate_pair(2000)
     reply = last_reply(say(customer, "charged twice"))
-    assert reply["ticket_status"] == "waiting_for_approval" and world.refunds == []
+    assert reply["ticket_status"] in ("needs_human", "waiting_for_agent")
+    assert world.refunds == []
+    assert world.understand_calls == 0
 
 
 def test_second_message_on_waiting_ticket_is_not_reprocessed(db, customer, world):

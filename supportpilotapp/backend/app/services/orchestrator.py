@@ -227,7 +227,13 @@ def _load_prior_chat_history(conn, customer_ref: str | None, ticket_id: int, lim
 def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
     agent_offline_release = False
     with pool.connection() as conn:
-        t = conn.execute("select id, status, customer_ref, assigned_agent_id from tickets where id=%s", (ticket_id,)).fetchone()
+        t = conn.execute(
+            "select t.id, t.status, t.customer_ref, t.assigned_agent_id, "
+            "coalesce((select ai_enabled from settings where id=1), true) as ai_enabled "
+            "from tickets t where t.id=%s",
+            (ticket_id,),
+        ).fetchone()
+        ai_enabled = bool(t.get("ai_enabled", True))
         msgs = conn.execute("select sender, content from messages where ticket_id=%s order by id", (ticket_id,)).fetchall()
         prior_unclear = conn.execute(
             "select count(*) as n from ticket_events where ticket_id=%s and kind='unclear_try' "
@@ -264,10 +270,10 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
 
     history = prior_history + current_history
 
-    # Ticket already held by staff: answer general questions or re-state honest status
+    # Ticket already held by staff: answer general questions only when AI is enabled, else restate honest status
     precomputed_u = None
     if t["status"] in HELD:
-        if t["status"] == "waiting_for_approval":
+        if not ai_enabled or t["status"] == "waiting_for_approval":
             yield _end(ticket_id, replies.held(t["status"], ticket_id), t["status"])
             return
         held_text = msgs[-1]["content"]
@@ -331,6 +337,14 @@ def _run(ticket_id: int, session_email: str | None = None) -> Iterator[dict]:
             summary=f"Possible prompt injection/policy bypass attempt detected on Ticket #{ticket_id}",
             details={"pattern": inj_pattern},
         )
+
+    # Emergency AI Kill Switch: when AI is switched OFF, never invoke the LLM, never emit
+    # confirmation cards, and never auto-resolve/decline — hand off straight to human support.
+    if not ai_enabled:
+        with pool.connection() as conn:
+            _log(conn, ticket_id, "ai_switched_off", "system", {"reason": "Emergency AI Kill Switch is OFF"})
+        yield _handoff(ticket_id, "AI is switched off by admin")
+        return
 
     # Explicit hand-off phrases bypass the LLM
     forced = forced_handoff_reason(text)

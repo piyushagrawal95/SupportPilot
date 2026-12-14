@@ -312,7 +312,9 @@ export default function OverviewView({
                   : "Daily Refund Safety Cap Reached: Auto-refunds are paused until admin reset."}
               </p>
               <p className="text-xs text-rose-700">
-                Incoming requests requiring money movement are safely routed to human review.
+                {!overview.ai_enabled
+                  ? "AI replies and automated actions are paused — incoming chats route directly to human support."
+                  : "Incoming requests requiring money movement are safely routed to human review."}
               </p>
             </div>
           </div>

@@ -251,7 +251,22 @@ def confirm_chat_action(body: ConfirmActionIn):
         ).fetchone()
         scid = cust["stripe_customer_id"] if cust else None
 
+    def _is_ai_enabled() -> bool:
+        with pool.connection() as conn:
+            stg = conn.execute("select ai_enabled from settings where id = 1").fetchone()
+            return bool(stg["ai_enabled"]) if stg and stg.get("ai_enabled") is not None else True
+
     if body.action == "decline_reactivation":
+        if not _is_ai_enabled():
+            reply = orchestrator._handoff(ticket_id, "AI is switched off by admin")
+            return {
+                "ok": True,
+                "ticket_id": ticket_id,
+                "ticket_status": reply["ticket_status"],
+                "reply": reply["text"],
+                "message_id": reply["message_id"],
+                "card": reply.get("card"),
+            }
         reply = orchestrator._end(
             ticket_id,
             "Got it — your scheduled cancellation remains unchanged, and you will keep full access until the end of your current billing period.",
@@ -274,6 +289,16 @@ def confirm_chat_action(body: ConfirmActionIn):
 
     if body.action == "reactivate_subscription":
         if not scid:
+            if not _is_ai_enabled():
+                reply = orchestrator._handoff(ticket_id, "AI is switched off by admin")
+                return {
+                    "ok": True,
+                    "ticket_id": ticket_id,
+                    "ticket_status": reply["ticket_status"],
+                    "reply": reply["text"],
+                    "message_id": reply["message_id"],
+                    "card": reply.get("card"),
+                }
             reply = orchestrator._end(ticket_id, orchestrator.replies.not_linked(), "open", use_case="cancellation")
             return {"ok": False, "ticket_id": ticket_id, "ticket_status": reply["ticket_status"], "reply": reply["text"]}
         from app.services import actions

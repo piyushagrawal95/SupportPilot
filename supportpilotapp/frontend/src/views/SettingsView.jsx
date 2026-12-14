@@ -280,7 +280,7 @@ export default function SettingsView() {
                 </button>
               </div>
               <p className="text-xs text-[#64748B] leading-relaxed">
-                When switched OFF, the bot still replies safely, while every account/billing action routes to human approvers.
+                When switched OFF, the AI stops replying and immediately routes every incoming chat message to live human agents or the support queue.
               </p>
             </div>
 
