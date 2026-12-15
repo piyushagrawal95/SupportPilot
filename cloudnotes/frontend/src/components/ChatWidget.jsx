@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Spinner, LoadingNotice } from "./Spinner";
 import { formatApiError } from "../utils/apiError";
+import { fetchChatWithColdStartRetry } from "../utils/chatRetry";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -85,6 +86,13 @@ export default function ChatWidget({ session, onBillingChange }) {
   }, []);
 
   const accessToken = session?.access_token || "";
+  useEffect(() => {
+    if (!accessToken) return;
+    fetch(`${API}/chat/wake`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }).catch(() => {});
+  }, [accessToken]);
+
   const loadContext = useCallback(async () => {
     if (!accessToken) {
       setChatContext(null);
@@ -106,6 +114,9 @@ export default function ChatWidget({ session, onBillingChange }) {
   useEffect(() => {
     if (!open || !accessToken) return;
     let cancelled = false;
+    fetch(`${API}/chat/wake`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }).catch(() => {});
     (async () => {
       await Promise.resolve();
       if (!cancelled) {
@@ -408,11 +419,25 @@ export default function ChatWidget({ session, onBillingChange }) {
     }, 4000);
 
     try {
-      const res = await fetch(`${API}/chat/message`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ message: t, ticket_id: ticketId, request_id: localId }),
+      const { res, err } = await fetchChatWithColdStartRetry({
+        fetcher: () =>
+          fetch(`${API}/chat/message`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({ message: t, ticket_id: ticketId, request_id: localId }),
+          }),
+        onWakingUp: () => {
+          patchBot((msg) =>
+            msg.pending && !msg.text
+              ? { ...msg, note: "Support server is waking up — retrying automatically…" }
+              : msg
+          );
+        },
       });
+
+      if (err || !res) {
+        throw err || new Error("Network failure");
+      }
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -475,11 +500,17 @@ export default function ChatWidget({ session, onBillingChange }) {
     if (!session?.access_token || actionBusy) return;
     setActionBusy(true);
     try {
-      const res = await fetch(`${API}/chat/confirm-action`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ ticket_id: ticketId, action }),
+      const { res, err } = await fetchChatWithColdStartRetry({
+        fetcher: () =>
+          fetch(`${API}/chat/confirm-action`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({ ticket_id: ticketId, action }),
+          }),
       });
+      if (err || !res) {
+        throw err || new Error("Network failure");
+      }
       const data = await res.json();
       if (!res.ok) {
         setMessages((m) => [
