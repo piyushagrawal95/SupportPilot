@@ -7,7 +7,7 @@ from app.auth import current_user
 from app.config import settings
 from app.db import pool
 from app.migrations import run_migrations
-from app import billing,chat,notes
+from app import billing, chat, devices, notes
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +68,7 @@ app.add_middleware(
 
 app.include_router(billing.router)
 app.include_router(chat.router)
+app.include_router(devices.router)
 app.include_router(notes.router)
 
 

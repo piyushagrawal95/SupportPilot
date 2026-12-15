@@ -464,6 +464,7 @@ export default function App() {
             <TicketDetailView
               ticketId={selectedTicketId}
               onBack={handleBackToTickets}
+              onSelectTicket={handleSelectTicket}
             />
           )}
 
@@ -491,7 +492,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === "users" && <UsersView />}
+          {activeTab === "users" && <UsersView onSelectTicket={handleSelectTicket} />}
 
           {activeTab === "activity" && (
             <ActivityLogView onSelectTicket={handleSelectTicket} />

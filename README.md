@@ -29,8 +29,9 @@ Staff accounts use invite-only signup (`?invite=<token>`) or admin bootstrap, PB
 | View live chat queue (`/api/live/queue`) | Yes | No (`403`) | Yes | Yes |
 | View all active live chats (`/api/live/all`) | No | No | Yes | Yes |
 | Accept, reply, release live chats (`/api/live/accept`, `/send`, `/release`) | Yes | No (`403`) | Yes | No (`403`) |
-| Reply / update ticket status / flag AI wrong | Yes | Yes | Yes | No (`403`) |
-| Take over an assigned ticket (`/api/tickets/{id}/takeover`) | Own/unassigned | Own/unassigned | Any (records previous agent) | No (`403`) |
+| Reply to tickets (`/api/tickets/{id}/reply`) | Yes | No (`403`) | Yes | No (`403`) |
+| Update ticket status / flag AI wrong (`/status`, `/flag-wrong`) | Yes | Yes | Yes | No (`403`) |
+| Take over an assigned ticket (`/api/tickets/{id}/takeover`) | Own/unassigned | No (`403`) | Any (records previous agent) | No (`403`) |
 | Decide refund/cancellation approvals (`/api/approvals/{id}/decide` & personal email link) | No (`403`) | Yes | Yes | No (`403`) |
 | Settings, Kill Switch, Watching Mode, Auto Mode toggles, Test Suite runner, User & Invite management | No (`403`) | No (`403`) | Yes | No (`403`) |
 

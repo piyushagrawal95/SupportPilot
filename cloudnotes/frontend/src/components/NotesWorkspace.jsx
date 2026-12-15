@@ -1,3 +1,4 @@
+import { useState } from "react";
 import MarkdownView from "./MarkdownView";
 import { Spinner, LoadingNotice } from "./Spinner";
 
@@ -6,6 +7,7 @@ export default function NotesWorkspace({
   planInfo,
   busy,
   onSubscribe,
+  onOpenLogin,
   onOpenSignup,
   searchQuery,
   setSearchQuery,
@@ -35,6 +37,7 @@ export default function NotesWorkspace({
   onAiAssist,
   exporting,
   onExport,
+  onOpenHistory,
   editTags,
   onRemoveTag,
   tagInput,
@@ -45,6 +48,9 @@ export default function NotesWorkspace({
   wordCount,
   charCount,
 }) {
+  const [exportOpen, setExportOpen] = useState(false);
+  const [guestPreview, setGuestPreview] = useState(false);
+  const openLogin = onOpenLogin || onOpenSignup;
   return (
     <section id="demo" className="rounded-3xl border border-line bg-white p-6 md:p-8 shadow-sm space-y-6 scroll-mt-24">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-line pb-4">
@@ -76,11 +82,12 @@ export default function NotesWorkspace({
               )}
             </div>
           ) : (
-            <div className="flex items-center gap-2 bg-amber-50 text-amber-900 border border-amber-200 px-3.5 py-1.5 rounded-xl text-xs font-medium">
+            <div className="flex items-center gap-2 bg-amber-50 text-amber-900 border border-amber-200 px-3.5 py-1.5 rounded-xl text-xs font-medium flex-wrap sm:flex-nowrap">
               <span>Guest Mode (Not Saved)</span>
               <button
-                onClick={onOpenSignup}
-                className="ml-2 font-bold underline hover:opacity-80"
+                type="button"
+                onClick={openLogin}
+                className="ml-1 font-bold underline hover:opacity-80 whitespace-nowrap cursor-pointer"
               >
                 Sign In
               </button>
@@ -158,7 +165,7 @@ export default function NotesWorkspace({
                 </p>
                 <button
                   type="button"
-                  onClick={onOpenSignup}
+                  onClick={openLogin}
                   className="px-4 py-2 rounded-xl bg-[#635BFF] text-white text-xs font-semibold hover:bg-[#5248F5] transition cursor-pointer"
                 >
                   Sign In to Save Notes
@@ -254,14 +261,14 @@ export default function NotesWorkspace({
         <div className="md:col-span-8 bg-[#F8FAFC] rounded-2xl p-6 border border-[#E2E8F0] space-y-4">
           {!session ? (
             <div className="space-y-4">
-              <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-200 flex items-center justify-between gap-3 text-xs">
-                <span className="text-[#0F172A] font-medium">
-                  Guest Preview: Test Markdown editing locally. Sign in to sync notes and billing permanently.
+              <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 text-xs">
+                <span className="text-[#0F172A] font-medium leading-relaxed">
+                  Guest Preview: Test Markdown, KaTeX, and code blocks locally. Sign in to sync notes and billing permanently.
                 </span>
                 <button
                   type="button"
-                  onClick={onOpenSignup}
-                  className="px-3 py-1.5 rounded-lg bg-[#635BFF] text-white font-semibold hover:bg-[#5248F5] transition shrink-0 cursor-pointer"
+                  onClick={openLogin}
+                  className="px-3 py-1.5 rounded-lg bg-[#635BFF] text-white font-semibold hover:bg-[#5248F5] transition shrink-0 self-start sm:self-auto whitespace-nowrap cursor-pointer"
                 >
                   Sign In to Save
                 </button>
@@ -271,17 +278,40 @@ export default function NotesWorkspace({
                 type="text"
                 value={guestTitle}
                 onChange={(e) => setGuestTitle(e.target.value)}
-                className="text-xl font-bold tracking-tight text-[#0F172A] bg-transparent focus:outline-none w-full"
+                className="text-base sm:text-xl font-bold tracking-tight text-[#0F172A] bg-transparent focus:outline-none w-full min-w-0"
                 placeholder="Guest Note Title…"
               />
 
-              <textarea
-                rows={10}
-                value={guestBody}
-                onChange={(e) => setGuestBody(e.target.value)}
-                className="w-full bg-white rounded-xl border border-[#E2E8F0] p-4 font-sans text-xs leading-relaxed text-[#0F172A] focus:outline-none focus:border-[#635BFF] resize-none"
-                placeholder="Start typing in Markdown…"
-              />
+              <div className="flex gap-1 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setGuestPreview(false)}
+                  className={`px-3 py-1 rounded-lg cursor-pointer ${!guestPreview ? "bg-accent text-white" : "bg-white border border-line text-muted"}`}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGuestPreview(true)}
+                  className={`px-3 py-1 rounded-lg cursor-pointer ${guestPreview ? "bg-accent text-white" : "bg-white border border-line text-muted"}`}
+                >
+                  Preview
+                </button>
+              </div>
+
+              {guestPreview ? (
+                <div className="w-full bg-white rounded-xl border border-[#E2E8F0] p-4 min-h-[220px]">
+                  <MarkdownView>{guestBody}</MarkdownView>
+                </div>
+              ) : (
+                <textarea
+                  rows={10}
+                  value={guestBody}
+                  onChange={(e) => setGuestBody(e.target.value)}
+                  className="w-full bg-white rounded-xl border border-[#E2E8F0] p-4 font-sans text-xs leading-relaxed text-[#0F172A] focus:outline-none focus:border-[#635BFF] resize-none"
+                  placeholder="Start typing in Markdown, $E = mc^2$, or ```js code blocks…"
+                />
+              )}
 
               <div className="flex items-center justify-between text-[11px] text-[#64748B] font-mono">
                 <span>{wordCount} words · {charCount} characters</span>
@@ -295,7 +325,7 @@ export default function NotesWorkspace({
                   type="text"
                   value={editTitle}
                   onChange={(e) => setEditTitle(e.target.value)}
-                  className="text-xl font-bold tracking-tight text-[#0F172A] bg-transparent focus:outline-none flex-1 min-w-0"
+                  className="text-base sm:text-xl font-bold tracking-tight text-[#0F172A] bg-transparent focus:outline-none flex-1 min-w-0"
                   placeholder="Note Title…"
                 />
 
@@ -392,14 +422,47 @@ export default function NotesWorkspace({
 
                   <button
                     type="button"
-                    disabled={exporting}
-                    onClick={onExport}
-                    className="px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] transition flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
-                    title={planInfo.pro ? "Export Markdown file" : "Export requires Pro"}
+                    onClick={onOpenHistory}
+                    className="px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] transition flex items-center gap-1.5 cursor-pointer"
+                    title="View and restore saved versions"
                   >
-                    {exporting && <Spinner size="xs" className="text-[#635BFF]" />}
-                    <span>{exporting ? "Exporting…" : "Export"}</span>
+                    <span>History</span>
                   </button>
+
+                  <div className="relative">
+                    <button
+                      type="button"
+                      disabled={exporting}
+                      onClick={() => setExportOpen((v) => !v)}
+                      className="px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] transition flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                      title={planInfo.pro ? "Export note" : "Export requires Pro"}
+                    >
+                      {exporting && <Spinner size="xs" className="text-[#635BFF]" />}
+                      <span>{exporting ? "Exporting…" : "Export ▾"}</span>
+                    </button>
+                    {exportOpen && (
+                      <div className="absolute right-0 mt-1.5 w-44 bg-white rounded-2xl border border-[#E2E8F0] shadow-xl py-1.5 z-30 text-xs">
+                        {[
+                          { fmt: "md", label: "Markdown (.md)" },
+                          { fmt: "html", label: "HTML Document (.html)" },
+                          { fmt: "json", label: "JSON Archive (.json)" },
+                          { fmt: "pdf", label: "Print / Save PDF" },
+                        ].map((opt) => (
+                          <button
+                            key={opt.fmt}
+                            type="button"
+                            onClick={() => {
+                              setExportOpen(false);
+                              onExport(opt.fmt);
+                            }}
+                            className="w-full text-left px-3.5 py-2 hover:bg-[#F8FAFC] transition text-[#0F172A] font-medium cursor-pointer"
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
                   <button
                     type="button"

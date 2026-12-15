@@ -287,6 +287,30 @@ def confirm_chat_action(body: ConfirmActionIn):
             "card": reply.get("card"),
         }
 
+    if body.action == "request_account_deletion":
+        with pool.connection() as conn:
+            conn.execute(
+                "insert into messages (ticket_id, sender, content) values (%s, 'customer', %s)",
+                (ticket_id, "I would like to request deletion of my CloudNotes account."),
+            )
+            conn.execute(
+                "insert into ticket_events (ticket_id, kind, actor, data) values (%s, 'account_deletion_requested', 'customer', %s)",
+                (ticket_id, json.dumps({"source": "account_modal"})),
+            )
+        reply = orchestrator._handoff(
+            ticket_id,
+            "always human: account_deletion",
+            always_human="account_deletion",
+        )
+        return {
+            "ok": True,
+            "ticket_id": ticket_id,
+            "ticket_status": reply["ticket_status"],
+            "reply": reply["text"],
+            "message_id": reply["message_id"],
+            "card": reply.get("card"),
+        }
+
     if body.action == "reactivate_subscription":
         if not scid:
             if not _is_ai_enabled():

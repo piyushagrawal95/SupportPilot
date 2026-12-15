@@ -300,8 +300,11 @@ def update_team_member(
     updates = []
     params = []
     if body.name is not None:
+        cleaned_name = body.name.strip()
+        if not cleaned_name:
+            raise HTTPException(status_code=400, detail="Name cannot be empty")
         updates.append("name = %s")
-        params.append(body.name.strip())
+        params.append(cleaned_name)
     if body.role is not None:
         updates.append("role = %s")
         params.append(body.role)
@@ -324,8 +327,6 @@ def update_team_member(
 
     with pool.connection() as conn:
         updated = conn.execute(sql, tuple(params)).fetchone()
-        if body.llm_provider is not None or body.llm_model is not None or body.llm_base_url is not None:
-            llm.invalidate_config_cache()
         if not updated:
             raise HTTPException(status_code=404, detail="Team member not found")
         if body.password is not None or body.role is not None:

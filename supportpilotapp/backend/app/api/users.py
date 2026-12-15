@@ -3,12 +3,13 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 import httpx
+import stripe
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from app.core.config import settings as app_settings
-from app.core.security import require_roles
+from app.core.security import get_current_staff, require_roles
 from app.db.pool import pool
-from app.services import audit, emailer
+from app.services import actions, audit, emailer
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -269,6 +270,92 @@ def _delete_supabase_auth_user(cloudnotes_user_id: str | None, email: str | None
     return deleted_any
 
 
+@router.get("/customers/{customer_id}")
+def get_customer_details(
+    customer_id: int,
+    _: dict = Depends(get_current_staff),
+):
+    """Returns verified customer profile, live Stripe subscription/payments, and related tickets for staff."""
+    with pool.connection() as conn:
+        customer = conn.execute(
+            "select id, cloudnotes_user_id, email, stripe_customer_id, created_at "
+            "from customers where id = %s",
+            (customer_id,),
+        ).fetchone()
+        if not customer:
+            raise HTTPException(status_code=404, detail="Customer user not found")
+
+        uid = str(customer["cloudnotes_user_id"]) if customer.get("cloudnotes_user_id") else None
+        tickets = conn.execute(
+            """
+            select t.id, t.source, t.use_case, t.status, t.handoff_reason, t.created_at, t.updated_at,
+                   su.name as agent_name,
+                   (select content from messages m where m.ticket_id = t.id order by m.id desc limit 1) as last_message
+            from tickets t
+            left join staff_users su on t.assigned_agent_id = su.id
+            where t.customer_id = %s or (%s is not null and t.customer_ref = %s)
+            order by t.updated_at desc, t.id desc
+            limit 25
+            """,
+            (customer_id, uid, uid),
+        ).fetchall()
+
+    scid = customer.get("stripe_customer_id")
+    subscription = {
+        "subscribed": False,
+        "plan": "Free Tier",
+        "price": "$0 / month",
+        "status": "none",
+        "cancel_at_period_end": False,
+        "period_end_ts": None,
+    }
+    payments = []
+    stripe_error = None
+
+    if scid:
+        try:
+            sub_state = actions.verify_subscription_state(scid)
+            if sub_state:
+                st = sub_state.get("status") or "none"
+                is_active = st in ("active", "trialing", "past_due")
+                subscription = {
+                    "subscribed": is_active,
+                    "plan": "CloudNotes Pro (Past Due)" if st == "past_due" else ("CloudNotes Pro" if is_active else "Free Tier"),
+                    "price": "$20 / month" if is_active else "$0 / month",
+                    "status": st,
+                    "cancel_at_period_end": bool(sub_state.get("cancel_at_period_end", False)),
+                    "period_end_ts": sub_state.get("period_end_ts"),
+                }
+            charges = stripe.Charge.list(customer=scid, limit=10)
+            for ch in (charges.data or []):
+                payments.append({
+                    "id": getattr(ch, "id", None),
+                    "amount_cents": getattr(ch, "amount", 0) or 0,
+                    "refunded_cents": getattr(ch, "amount_refunded", 0) or 0,
+                    "currency": (getattr(ch, "currency", "usd") or "usd").upper(),
+                    "status": getattr(ch, "status", None),
+                    "paid": bool(getattr(ch, "paid", False)),
+                    "disputed": bool(getattr(ch, "disputed", False)),
+                    "created": getattr(ch, "created", None),
+                })
+        except stripe.StripeError as exc:
+            stripe_error = str(exc)
+
+    return {
+        "customer": {
+            "id": customer["id"],
+            "cloudnotes_user_id": uid,
+            "email": customer.get("email"),
+            "stripe_customer_id": scid,
+            "created_at": customer.get("created_at"),
+        },
+        "subscription": subscription,
+        "payments": payments,
+        "tickets": [dict(t) for t in tickets],
+        "stripe_error": stripe_error,
+    }
+
+
 @router.delete("/customers/{customer_id}")
 def delete_customer_user(
     customer_id: int,
@@ -297,9 +384,17 @@ def delete_customer_user(
             notes_tbl = conn.execute("select to_regclass('public.notes') as reg").fetchone()
             if notes_tbl and notes_tbl.get("reg"):
                 conn.execute("delete from notes where user_id = %s::uuid", (uid,))
-            rl_tbl = conn.execute("select to_regclass('public.chat_rate_limits') as reg").fetchone()
+            rl_tbl = conn.execute(
+                "select to_regclass('public.chat_rate_limits') as reg, "
+                "to_regclass('public.ai_rate_limits') as ai_reg, "
+                "to_regclass('public.user_devices') as dev_reg"
+            ).fetchone()
             if rl_tbl and rl_tbl.get("reg"):
                 conn.execute("delete from chat_rate_limits where user_id = %s", (uid,))
+            if rl_tbl and rl_tbl.get("ai_reg"):
+                conn.execute("delete from ai_rate_limits where user_id = %s", (uid,))
+            if rl_tbl and rl_tbl.get("dev_reg"):
+                conn.execute("delete from user_devices where user_id = %s::uuid", (uid,))
 
         deleted = conn.execute(
             "delete from customers where id = %s returning id, email, stripe_customer_id",

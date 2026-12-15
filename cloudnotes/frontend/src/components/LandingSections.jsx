@@ -5,61 +5,61 @@ const PRODUCTS_LIST = [
     id: "editor",
     title: "CloudNotes Canvas & Editor",
     badge: "Core App",
-    tagline: "Distraction-free Markdown & infinite visual canvas workspace",
+    tagline: "Distraction-free Markdown, KaTeX math, and syntax-highlighted workspace",
     features: [
-      "Bi-directional backlinks & nested document hierarchies",
+      "Full GFM Markdown with headings, tables, checklists, and links",
       "Full KaTeX mathematical formula and symbol rendering",
-      "Syntax-highlighted code blocks with copy-to-clipboard for 50+ languages",
-      "Local-first cache architecture with instant sub-16ms typing response",
+      "Syntax-highlighted code blocks with 1-click copy-to-clipboard",
+      "800ms debounced cloud autosave with 30-snapshot version history",
     ],
     previewHeadline: "Craft your thoughts without boundaries.",
     previewSnippet:
-      "Write in rich text or pure Markdown. Embed live tables, flowcharts, code snippets, and audio notes seamlessly into your knowledge graph.",
+      "Write in rich Markdown with instant live preview, KaTeX math formulas, syntax-highlighted code blocks, tags, and note pinning.",
   },
   {
     id: "ai",
     title: "CloudNotes AI Copilot",
     badge: "Intelligent Add-on",
-    tagline: "Contextual assistant that indexes, synthesizes, and queries your notes",
+    tagline: "Contextual assistant that drafts, summarizes, polishes, and extracts actions",
     features: [
-      "Instant bullet summaries of lengthy meeting transcripts and papers",
-      "Auto-extract action items, task priorities, and follow-ups",
-      "Semantic search: finds concepts even when keywords don't match exactly",
-      "Local-private model support with zero third-party training retention",
+      "Instant bullet executive summaries of lengthy notes and transcripts",
+      "Auto-extract action items and Markdown task checklists",
+      "Polish & format rough drafts or expand key concepts with 1-click Undo",
+      "Generate structured study guides, summaries, or meeting notes from prompts",
     ],
     previewHeadline: "An intellect that lives inside your personal notebook.",
     previewSnippet:
-      "Ask questions like: 'What were the core architectural decisions from last month?' and get instant verified answers with direct note citations.",
+      "Turn rough meeting bullets into structured Markdown notes, extract action checklists, or summarize complex topics in seconds.",
   },
   {
     id: "collab",
-    title: "CloudNotes Team Multiplayer",
-    badge: "Collaboration",
-    tagline: "Real-time collaborative workspace with granular workspace permissions",
+    title: "CloudNotes Team Workspaces",
+    badge: "Coming Soon",
+    tagline: "Shared organization vaults & centralized billing (early access waitlist)",
     features: [
-      "Live multiplayer editing cursors with automatic conflict-free resolution",
-      "Granular role-based access control: Admin, Editor, Commenter, Viewer",
-      "Shared organization vaults with departmental segmentation",
-      "Single Sign-On (SSO) with Okta, Google Workspace, and SAML 2.0",
+      "Everything in CloudNotes Pro plus team workspace administration",
+      "Centralized seat and invoice management (on roadmap)",
+      "Enterprise authentication & compliance controls (in planning)",
+      "Dedicated human onboarding via CloudNotes Support",
     ],
-    previewHeadline: "Think together across your entire organization.",
+    previewHeadline: "Team workspaces designed for growing organizations.",
     previewSnippet:
-      "Collaborate live in team sprints. Leave contextual comments, tag colleagues with @mentions, and review revision history down to the character.",
+      "Team & Enterprise plans are currently in early access. Open the support chat to request team onboarding updates.",
   },
   {
     id: "vault",
-    title: "CloudNotes Vault & Backup",
+    title: "CloudNotes Backup & Export",
     badge: "Security",
-    tagline: "Zero-knowledge client encryption and hourly snapshot recovery",
+    tagline: "Row-level isolated cloud storage, version snapshots, and multi-format export",
     features: [
-      "AES-256 client-side encryption before data leaves your device",
-      "Hourly immutable snapshots with 1-click historical restore",
-      "1TB secure cloud backup for attachments, sketches, and media",
-      "Export to Markdown, PDF, HTML, or raw JSON archive at any time",
+      "Per-user Supabase JWT & Postgres Row-Level Security isolation",
+      "Automatic note version history with 1-click snapshot restore",
+      "Device registration & active session management (2 devices on Starter)",
+      "Export to Markdown, HTML, JSON, or Print/PDF anytime on Pro",
     ],
-    previewHeadline: "Bank-grade privacy. Your thoughts are yours alone.",
+    previewHeadline: "Your notes stay yours — portable and recoverable.",
     previewSnippet:
-      "Even in the unlikely event of physical hardware inspection, not a single word of your documents can be decrypted without your private passphrase.",
+      "Every edit automatically records a recoverable snapshot, and Pro users can export any note to Markdown, HTML, JSON, or PDF.",
   },
 ];
 
@@ -424,17 +424,16 @@ export function PricingSection({ session, subscription, busy, onSubscribe, onOpe
     {
       name: "Team & Enterprise",
       price: "$45",
-      period: "per user / month",
-      desc: "Designed for engineering organizations and research teams.",
+      period: "per user / month (Coming Soon)",
+      desc: "Planned for engineering organizations and research teams. Reach out via support for early access.",
       features: [
-        "Everything in Pro tier",
-        "Shared multiplayer team vaults",
-        "Custom domains & SSO (SAML/Okta)",
-        "Centralized seat & invoice management",
-        "Dedicated VIP human support SLA",
+        "Everything in CloudNotes Pro",
+        "Shared team workspaces (Roadmap)",
+        "Centralized seat & invoice management (Roadmap)",
+        "Priority human support onboarding",
       ],
-      cta: "Contact Team Sales",
-      action: () => alert("For Team & Enterprise inquiries, please reach out via the chat widget in the bottom right corner."),
+      cta: "Inquire via Support Chat",
+      action: () => window.dispatchEvent(new CustomEvent("cloudnotes_open_support")),
       featured: false,
     },
   ];
@@ -526,8 +525,10 @@ export function FaqSection({ activeFaq, setActiveFaq }) {
               className="rounded-2xl border border-line bg-white overflow-hidden shadow-sm transition"
             >
               <button
+                type="button"
+                aria-expanded={isOpen}
                 onClick={() => setActiveFaq(isOpen ? null : i)}
-                className="w-full p-5 text-left flex items-center justify-between text-xs font-bold text-ink hover:bg-paper/50 transition"
+                className="w-full p-5 text-left flex items-center justify-between text-xs font-bold text-ink hover:bg-paper/50 transition cursor-pointer"
               >
                 <span>{f.q}</span>
                 <span className="text-muted ml-4">{isOpen ? "−" : "+"}</span>

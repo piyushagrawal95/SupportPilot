@@ -19,6 +19,7 @@ export default function LoginView() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [inviteToken, setInviteToken] = useState(initialInvite);
   const [busy, setBusy] = useState(false);
+  const [wakingSlow, setWakingSlow] = useState(false);
   const [error, setError] = useState(null);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotEmail, setForgotEmail] = useState("");
@@ -30,7 +31,9 @@ export default function LoginView() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setBusy(true);
+    setWakingSlow(false);
     setError(null);
+    const slowTimer = setTimeout(() => setWakingSlow(true), 4000);
     try {
       if (mode === "signup") {
         if (!inviteToken.trim()) {
@@ -54,6 +57,8 @@ export default function LoginView() {
     } catch (err) {
       setError(err.message || "Authentication failed. Please check your credentials.");
     } finally {
+      clearTimeout(slowTimer);
+      setWakingSlow(false);
       setBusy(false);
     }
   };
@@ -91,6 +96,8 @@ export default function LoginView() {
               type="button"
               onClick={() => {
                 setMode("signin");
+                setPassword("");
+                setConfirmPassword("");
                 setError(null);
               }}
               className={`flex-1 py-2 rounded-lg transition text-center ${
@@ -105,6 +112,8 @@ export default function LoginView() {
               type="button"
               onClick={() => {
                 setMode("signup");
+                setPassword("");
+                setConfirmPassword("");
                 setError(null);
               }}
               className={`flex-1 py-2 rounded-lg transition text-center flex items-center justify-center gap-1.5 ${
@@ -233,7 +242,13 @@ export default function LoginView() {
             {busy && (
               <LoadingState
                 inline
-                message={mode === "signup" ? "Creating your account — please wait a moment…" : "Signing you in — please wait a moment…"}
+                message={
+                  wakingSlow
+                    ? "Waking up SupportPilot server — please wait a moment…"
+                    : mode === "signup"
+                    ? "Creating your account — please wait a moment…"
+                    : "Signing you in — please wait a moment…"
+                }
               />
             )}
 
@@ -293,7 +308,7 @@ export default function LoginView() {
                       required
                       value={forgotEmail}
                       onChange={(e) => setForgotEmail(e.target.value)}
-                      placeholder="name@cloudnotes.com"
+                      placeholder="name@company.com"
                       className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl pl-9 pr-3 py-2 text-sm text-[#111827] focus:outline-none focus:border-[#635BFF] focus:bg-white"
                     />
                   </div>

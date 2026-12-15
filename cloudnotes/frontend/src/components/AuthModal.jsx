@@ -143,7 +143,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
       role="dialog"
       aria-modal="true"
       aria-label="CloudNotes Authentication"
-      className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-950/55 backdrop-blur-xs"
+      className="fixed inset-0 z-[60] overflow-y-auto overscroll-contain bg-slate-950/55 backdrop-blur-xs"
     >
       <div className="flex min-h-full items-center justify-center p-4">
         <div className="relative my-auto w-full max-w-md bg-white border border-[#E2E8F0] rounded-2xl p-6 sm:p-8 shadow-2xl space-y-5 text-[#0F172A]">
@@ -265,7 +265,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
         )}
 
         {/* Form */}
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={submit} noValidate className="space-y-4">
           {!recovery && mode === "signup" && (
             <div>
               <label className="block text-xs font-semibold text-[#0F172A] mb-1.5">Full Name</label>
@@ -432,7 +432,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = "login", reco
 
           <button
             type="submit"
-            disabled={busy || (Boolean(TURNSTILE_SITE_KEY) && !recovery && !captchaToken)}
+            disabled={busy}
             className="w-full rounded-xl bg-[#635BFF] hover:bg-[#5248F5] py-2.5 px-4 font-semibold text-white text-sm transition disabled:opacity-60 shadow-sm cursor-pointer flex items-center justify-center gap-2"
           >
             {busy ? (

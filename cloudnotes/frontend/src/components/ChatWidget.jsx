@@ -550,12 +550,12 @@ export default function ChatWidget({ session, onBillingChange }) {
   ];
 
   return (
-    <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-50">
+    <div className="fixed bottom-3 left-3 right-3 sm:left-auto sm:bottom-5 sm:right-5 z-40 flex flex-col items-end pointer-events-none">
       {open && (
         <div
           role="dialog"
           aria-label="Support chat"
-          className="mb-3 flex h-[min(36rem,calc(100vh-5.5rem))] w-[min(26rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all text-[#0F172A]"
+          className="pointer-events-auto mb-3 flex h-[min(36rem,calc(100vh-5.5rem))] w-full sm:w-[26rem] max-w-[26rem] flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl transition-all text-[#0F172A]"
         >
           {/* Branded Header */}
           <div className="bg-[#0F172A] px-4 py-3.5 text-white flex items-center justify-between gap-2">
@@ -918,7 +918,7 @@ export default function ChatWidget({ session, onBillingChange }) {
           });
         }}
         aria-expanded={open}
-        className="ml-auto relative flex items-center gap-2.5 rounded-full bg-[#635BFF] hover:bg-[#5248F5] px-5 py-3 text-xs font-semibold text-white shadow-lg shadow-[#635BFF]/25 transition-all hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
+        className="pointer-events-auto ml-auto relative flex items-center gap-2.5 rounded-full bg-[#635BFF] hover:bg-[#5248F5] px-5 py-3 text-xs font-semibold text-white shadow-lg shadow-[#635BFF]/25 transition-all hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
       >
         <span className="h-2.5 w-2.5 rounded-full bg-[#38BDF8] ring-2 ring-white/30" />
         <span>{open ? "Close Support" : "Support Chat"}</span>

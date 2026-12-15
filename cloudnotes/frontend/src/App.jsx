@@ -15,8 +15,10 @@ import {
   AccountModal,
   AiAssistPreviewModal,
   AiGeneratorModal,
+  DeviceLimitModal,
   LegalModal,
   ProPromptModal,
+  VersionHistoryModal,
 } from "./components/WorkspaceModals";
 import { initCloudNotesScrollReveal } from "./utils/scrollReveal";
 import { useIdleLogout } from "./hooks/useIdleLogout";
@@ -32,6 +34,38 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 60000) {
     return await fetch(url, { ...options, signal: options.signal || controller.signal });
   } finally {
     clearTimeout(id);
+  }
+}
+
+function getOrCreateDeviceInfo() {
+  try {
+    let id = localStorage.getItem("cloudnotes_device_id");
+    if (!id) {
+      id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `dev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem("cloudnotes_device_id", id);
+    }
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+    const platform = /iPhone|iPad|Android/i.test(ua)
+      ? "Mobile"
+      : /Mac/i.test(ua)
+      ? "macOS"
+      : /Windows/i.test(ua)
+      ? "Windows"
+      : /Linux/i.test(ua)
+      ? "Linux"
+      : "Web";
+    const browser = /Edg\//i.test(ua)
+      ? "Edge"
+      : /Chrome\//i.test(ua)
+      ? "Chrome"
+      : /Firefox\//i.test(ua)
+      ? "Firefox"
+      : /Safari\//i.test(ua)
+      ? "Safari"
+      : "Browser";
+    return { deviceId: id, deviceName: `${browser} on ${platform}` };
+  } catch {
+    return { deviceId: "browser-session", deviceName: "Web Browser" };
   }
 }
 
@@ -109,6 +143,20 @@ export default function App() {
   const [aiAssisting, setAiAssisting] = useState(false);
   const [aiAssistPreview, setAiAssistPreview] = useState(null); // { noteId, action, originalBody, proposedBody }
 
+  // Version history state
+  const [versionModalOpen, setVersionModalOpen] = useState(false);
+  const [versions, setVersions] = useState([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [restoringVersionId, setRestoringVersionId] = useState(null);
+
+  // Device registration & limits state
+  const [deviceInfo] = useState(getOrCreateDeviceInfo);
+  const [devices, setDevices] = useState([]);
+  const [deviceLimit, setDeviceLimit] = useState(2);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+  const [deviceLimitError, setDeviceLimitError] = useState(null);
+  const [deviceBusy, setDeviceBusy] = useState(false);
+
   // Guest demo state
   const [guestTitle, setGuestTitle] = useState("⚡ Welcome to CloudNotes");
   const [guestBody, setGuestBody] = useState(
@@ -180,6 +228,8 @@ export default function App() {
         setNotes([]);
         setSelectedNoteId(null);
         setPlanInfo({ pro: false, limit: 10, count: 0 });
+        setDevices([]);
+        setDeviceLimitError(null);
       }
       if (event === "PASSWORD_RECOVERY") {
         setRecovery(true);
@@ -297,47 +347,120 @@ export default function App() {
       : "Pro · Cancelling"
     : subscription.plan;
 
-  // Fetch user notes
+  // Fetch user notes with cold-start retry
   useEffect(() => {
     if (!session) return;
+    let cancelled = false;
     const qParam = searchQuery.trim() ? `?q=${encodeURIComponent(searchQuery.trim())}` : "";
-    const timer = setTimeout(() => {
+    const timer = setTimeout(async () => {
       setNotesLoading(true);
-      fetchWithTimeout(`${API}/notes${qParam}`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data) {
-            setNotes(data.notes || []);
-            if (data.plan) setPlanInfo(data.plan);
-            if (data.notes?.length > 0) {
-              const currentSelectedId = selectedNoteIdRef.current;
-              if (!currentSelectedId || !data.notes.some((n) => n.id === currentSelectedId)) {
-                const first = data.notes[0];
-                setSelectedNoteId(first.id);
-                setEditTitle(first.title);
-                setEditBody(first.body);
-                setEditPinned(first.pinned);
-                setEditTags(first.tags || []);
-                setSaveStatus("saved");
-              }
-            } else {
-              setSelectedNoteId(null);
-              setEditTitle("");
-              setEditBody("");
-              setEditPinned(false);
-              setEditTags([]);
-              setSaveStatus("idle");
+      try {
+        const result = await fetchSubscriptionWithRetry({
+          fetcher: () =>
+            fetchWithTimeout(`${API}/notes${qParam}`, {
+              headers: { Authorization: `Bearer ${session.access_token}` },
+            }),
+          delaysMs: [2000, 4000, 8000],
+          isCancelled: () => cancelled,
+        });
+        if (!cancelled && result.ok && result.data) {
+          const data = result.data;
+          setNotes(data.notes || []);
+          if (data.plan) setPlanInfo(data.plan);
+          if (data.notes?.length > 0) {
+            const currentSelectedId = selectedNoteIdRef.current;
+            if (!currentSelectedId || !data.notes.some((n) => n.id === currentSelectedId)) {
+              const first = data.notes[0];
+              setSelectedNoteId(first.id);
+              setEditTitle(first.title);
+              setEditBody(first.body);
+              setEditPinned(first.pinned);
+              setEditTags(first.tags || []);
+              setSaveStatus("saved");
             }
+          } else {
+            setSelectedNoteId(null);
+            setEditTitle("");
+            setEditBody("");
+            setEditPinned(false);
+            setEditTags([]);
+            setSaveStatus("idle");
           }
-        })
-        .catch(() => {})
-        .finally(() => setNotesLoading(false));
+        }
+      } catch {
+        // ignore transient error
+      } finally {
+        if (!cancelled) setNotesLoading(false);
+      }
     }, 200);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [searchQuery, session]);
+
+  const fetchDevices = useCallback(async () => {
+    const active = sessionRef.current;
+    if (!active) return;
+    setDevicesLoading(true);
+    try {
+      const res = await fetchWithTimeout(`${API}/devices`, {
+        headers: { Authorization: `Bearer ${active.access_token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setDevices(data.devices || []);
+        setDeviceLimit(data.limit ?? null);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setDevicesLoading(false);
+    }
+  }, []);
+
+  const registerCurrentDevice = useCallback(async (activeSession) => {
+    if (!activeSession) return;
+    try {
+      const res = await fetchWithTimeout(`${API}/devices/register`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${activeSession.access_token}`,
+        },
+        body: JSON.stringify({
+          device_id: deviceInfo.deviceId,
+          device_name: deviceInfo.deviceName,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setDevices(data.devices || []);
+        setDeviceLimit(data.limit ?? null);
+        setDeviceLimitError(null);
+      } else if (res.status === 403 && data.detail?.code === "device_limit_reached") {
+        setDeviceLimitError(data.detail);
+        setDevices(data.detail.devices || []);
+        setDeviceLimit(data.detail.limit ?? 2);
+      }
+    } catch {
+      // non-blocking
+    }
+  }, [deviceInfo]);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        registerCurrentDevice(session);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [session, registerCurrentDevice]);
 
   const saveNoteDraft = useCallback(async (noteId, title, body, { keepalive = false } = {}) => {
     const activeSession = sessionRef.current;
@@ -661,44 +784,186 @@ export default function App() {
     }
   }
 
-  async function handleExport() {
+  async function handleExport(format = "md") {
     if (!session || !selectedNoteId || exporting) return;
     if (!planInfo.pro) {
       setProPrompt({
-        title: "Markdown Export is a Pro Feature",
-        message: "Exporting raw Markdown files is exclusive to CloudNotes Pro. Upgrade to unlock 1-click exports!",
+        title: "Document Export is a Pro Feature",
+        message: "Exporting notes to Markdown, HTML, JSON, or PDF is exclusive to CloudNotes Pro. Upgrade to unlock!",
       });
+      return;
+    }
+    if (format === "pdf") {
+      try {
+        const res = await fetchWithTimeout(`${API}/notes/${selectedNoteId}/export?format=html`, {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 403 && data.detail?.code === "pro_required") {
+            setProPrompt({ title: "Pro Feature Required", message: data.detail.message || "Export requires Pro." });
+          } else {
+            setNotice({ tone: "warn", text: formatApiError(data, "Could not prepare PDF export.") });
+          }
+          return;
+        }
+        const htmlDoc = await res.text();
+        const win = window.open("", "_blank", "noopener,noreferrer");
+        if (win) {
+          win.document.open();
+          win.document.write(htmlDoc);
+          win.document.close();
+          win.focus();
+          setTimeout(() => win.print(), 250);
+        } else {
+          setNotice({ tone: "warn", text: "Please allow pop-ups to print/save PDF." });
+        }
+      } catch {
+        setNotice({ tone: "warn", text: "Could not export PDF right now." });
+      }
       return;
     }
     setExporting(true);
     try {
-      const res = await fetchWithTimeout(`${API}/notes/${selectedNoteId}/export`, {
+      const res = await fetchWithTimeout(`${API}/notes/${selectedNoteId}/export?format=${encodeURIComponent(format)}`, {
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       if (res.ok) {
         const text = await res.text();
-        const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+        const mimeMap = {
+          md: "text/markdown;charset=utf-8",
+          html: "text/html;charset=utf-8",
+          json: "application/json;charset=utf-8",
+        };
+        const blob = new Blob([text], { type: mimeMap[format] || "text/plain;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `${editTitle || "note"}.md`;
+        const safeName = (editTitle || "note").replace(/[\\/:*?"<>|]/g, "_");
+        a.download = `${safeName}.${format}`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       } else {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (res.status === 403 && data.detail?.code === "pro_required") {
           setProPrompt({
             title: "Pro Feature Required",
             message: data.detail.message || "Export is a Pro feature.",
           });
+        } else {
+          setNotice({ tone: "warn", text: formatApiError(data, "Could not export note.") });
         }
       }
     } catch {
       setNotice({ tone: "warn", text: "Something went wrong. Please try again." });
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function handleOpenHistory() {
+    if (!session || !selectedNoteId) return;
+    setVersionModalOpen(true);
+    setVersionsLoading(true);
+    try {
+      const res = await fetchWithTimeout(`${API}/notes/${selectedNoteId}/versions`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setVersions(data.versions || []);
+      } else {
+        setVersions([]);
+      }
+    } catch {
+      setVersions([]);
+    } finally {
+      setVersionsLoading(false);
+    }
+  }
+
+  async function handleRestoreVersion(versionId) {
+    if (!session || !selectedNoteId || restoringVersionId) return;
+    setRestoringVersionId(versionId);
+    try {
+      const res = await fetchWithTimeout(`${API}/notes/${selectedNoteId}/versions/${versionId}/restore`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNotes((prev) => prev.map((n) => (n.id === data.id ? data : n)));
+        setEditTitle(data.title);
+        setEditBody(data.body);
+        draftRef.current = { noteId: data.id, title: data.title, body: data.body };
+        setSaveStatus("saved");
+        setVersionModalOpen(false);
+        setNotice({ tone: "ok", text: "Restored selected note version." });
+      } else {
+        setNotice({ tone: "warn", text: formatApiError(data, "Could not restore version.") });
+      }
+    } catch {
+      setNotice({ tone: "warn", text: "Could not restore version. Please try again." });
+    } finally {
+      setRestoringVersionId(null);
+    }
+  }
+
+  async function handleRevokeDevice(targetDeviceId) {
+    if (!session) return false;
+    setDeviceBusy(true);
+    try {
+      const res = await fetchWithTimeout(`${API}/devices/${encodeURIComponent(targetDeviceId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (res.ok) {
+        await fetchDevices();
+        return true;
+      }
+    } catch {
+      // ignore
+    } finally {
+      setDeviceBusy(false);
+    }
+    return false;
+  }
+
+  async function handleUpdateProfileName(name) {
+    const { error } = await supabase.auth.updateUser({ data: { full_name: name } });
+    if (error) return { ok: false, text: error.message };
+    return { ok: true, text: "Display name updated." };
+  }
+
+  async function handleUpdatePassword(password) {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) return { ok: false, text: error.message };
+    return { ok: true, text: "Password updated successfully." };
+  }
+
+  async function handleRequestAccountDeletion() {
+    if (!session) return { ok: false, text: "Please sign in first." };
+    try {
+      const res = await fetchWithTimeout(`${API}/chat/confirm-action`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ action: "request_account_deletion" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, text: formatApiError(data, "Could not submit account deletion request.") };
+      }
+      return {
+        ok: true,
+        text: `Request submitted (Ticket #${data.ticket_id}). Our human support team will review and confirm via email.`,
+      };
+    } catch {
+      return { ok: false, text: "Could not reach support server right now. Please try again." };
     }
   }
 
@@ -742,6 +1007,8 @@ export default function App() {
             data.detail.message ||
             "Free tier allows up to 10 notes. Upgrade to CloudNotes Pro for unlimited AI-generated notes.",
         });
+      } else if (res.status === 429) {
+        setAiError(formatApiError(data, "AI Copilot rate limit reached. Please wait a moment and try again."));
       } else {
         setAiError(formatApiError(data, "Failed to generate note with AI. Please try again."));
       }
@@ -794,6 +1061,11 @@ export default function App() {
           action,
           originalBody,
           proposedBody,
+        });
+      } else if (res.status === 429) {
+        setNotice({
+          tone: "warn",
+          text: formatApiError(data, "AI Copilot rate limit reached. Please wait a moment before trying again."),
         });
       } else {
         setNotice({
@@ -879,7 +1151,7 @@ export default function App() {
   const charCount = currentBody.length;
 
   return (
-    <div className="min-h-screen bg-paper text-ink flex flex-col font-sans selection:bg-accent/20 overflow-x-hidden">
+    <div className="min-h-screen bg-paper text-ink flex flex-col font-sans selection:bg-accent/20 overflow-x-clip">
       <AppHeader
         notice={notice}
         toneClass={toneClass}
@@ -890,7 +1162,10 @@ export default function App() {
         session={session}
         subLoading={subLoading}
         planBadgeText={planBadgeText}
-        onOpenAccount={() => setAccountOpen(true)}
+        onOpenAccount={() => {
+          setAccountOpen(true);
+          fetchDevices();
+        }}
         onSignOut={() => supabase.auth.signOut()}
         onOpenAuth={openAuthModal}
       />
@@ -924,6 +1199,7 @@ export default function App() {
           planInfo={planInfo}
           busy={busy}
           onSubscribe={subscribe}
+          onOpenLogin={() => openAuthModal("login")}
           onOpenSignup={() => openAuthModal("signup")}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
@@ -953,6 +1229,7 @@ export default function App() {
           onAiAssist={handleAIAssist}
           exporting={exporting}
           onExport={handleExport}
+          onOpenHistory={handleOpenHistory}
           editTags={editTags}
           onRemoveTag={handleRemoveTag}
           tagInput={tagInput}
@@ -991,6 +1268,7 @@ export default function App() {
       )}
 
       <AccountModal
+        key={accountOpen ? session?.user?.id || "account-open" : "account-closed"}
         open={accountOpen}
         session={session}
         subscription={subscription}
@@ -1005,6 +1283,41 @@ export default function App() {
           subscribe();
         }}
         onClose={() => setAccountOpen(false)}
+        devices={devices}
+        deviceLimit={deviceLimit}
+        currentDeviceId={deviceInfo.deviceId}
+        devicesLoading={devicesLoading}
+        onRefreshDevices={fetchDevices}
+        onRevokeDevice={handleRevokeDevice}
+        onUpdateProfileName={handleUpdateProfileName}
+        onUpdatePassword={handleUpdatePassword}
+        onRequestAccountDeletion={handleRequestAccountDeletion}
+      />
+
+      <VersionHistoryModal
+        open={versionModalOpen}
+        noteTitle={editTitle}
+        versions={versions}
+        loading={versionsLoading}
+        restoringId={restoringVersionId}
+        onRestore={handleRestoreVersion}
+        onClose={() => setVersionModalOpen(false)}
+      />
+
+      <DeviceLimitModal
+        deviceLimitError={deviceLimitError}
+        busy={deviceBusy}
+        onRevokeAndRetry={async (oldId) => {
+          const ok = await handleRevokeDevice(oldId);
+          if (ok && session) {
+            await registerCurrentDevice(session);
+          }
+        }}
+        onUpgrade={() => {
+          setDeviceLimitError(null);
+          subscribe();
+        }}
+        onClose={() => setDeviceLimitError(null)}
       />
 
       <ProPromptModal

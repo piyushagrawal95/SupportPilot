@@ -16,12 +16,13 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
+import CustomerDetailModal from "../components/CustomerDetailModal";
 import PasswordChecklist from "../components/PasswordChecklist";
 import PasswordInput from "../components/PasswordInput";
 import { checkPasswordRules, PASSWORD_POLICY_MESSAGE } from "../utils/passwordRules";
 import { Spinner, LoadingState } from "../components/ui";
 
-export default function UsersView() {
+export default function UsersView({ onSelectTicket }) {
   const { user } = useAuth();
   const [data, setData] = useState({ staff: [], role_requests: [], customers: [] });
   const [loading, setLoading] = useState(true);
@@ -29,6 +30,7 @@ export default function UsersView() {
   const [search, setSearch] = useState("");
   const [busyAction, setBusyAction] = useState(null);
   const [msg, setMsg] = useState(null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState(null);
 
   // Add staff modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -484,16 +486,25 @@ export default function UsersView() {
                           {c.ticket_count || 0}
                         </td>
                         <td className="py-3 px-4 text-right font-sans">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteCustomer(c.id, c.email)}
-                            disabled={busyAction === `del-cust-${c.id}`}
-                            className="p-1.5 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            title="Remove customer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span className="text-[11px]">Remove</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCustomerId(c.id)}
+                              className="px-2.5 py-1 rounded-lg border border-[#E2E8F0] bg-white hover:border-[#635BFF] text-[#635BFF] text-[11px] font-semibold transition cursor-pointer"
+                            >
+                              Details
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustomer(c.id, c.email)}
+                              disabled={busyAction === `del-cust-${c.id}`}
+                              className="p-1.5 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              title="Remove customer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span className="text-[11px]">Remove</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -678,6 +689,12 @@ export default function UsersView() {
           </div>,
           document.body
         )}
+
+      <CustomerDetailModal
+        customerId={selectedCustomerId}
+        onClose={() => setSelectedCustomerId(null)}
+        onSelectTicket={onSelectTicket}
+      />
     </div>
   );
 }

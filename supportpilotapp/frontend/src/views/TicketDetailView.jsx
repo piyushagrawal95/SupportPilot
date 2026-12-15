@@ -16,11 +16,12 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
+import CustomerDetailModal from "../components/CustomerDetailModal";
 import { Card, StatusBadge, Button, Skeleton, Modal, Spinner, LoadingState } from "../components/ui";
 
 const SYSTEM_STATUSES = ["resolved_by_ai", "waiting_for_approval", "waiting_for_agent"];
 
-export default function TicketDetailView({ ticketId, onBack }) {
+export default function TicketDetailView({ ticketId, onBack, onSelectTicket }) {
   const { isAgent, isViewer } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -31,6 +32,7 @@ export default function TicketDetailView({ ticketId, onBack }) {
   const [flagBusy, setFlagBusy] = useState(false);
   const [statusBusy, setStatusBusy] = useState(false);
   const [takeoverBusy, setTakeoverBusy] = useState(false);
+  const [customerModalId, setCustomerModalId] = useState(null);
 
   const fetchTicket = async () => {
     try {
@@ -427,9 +429,20 @@ export default function TicketDetailView({ ticketId, onBack }) {
         <div className="lg:col-span-5 space-y-4 lg:max-h-[680px] lg:overflow-y-auto pr-0.5">
           {/* Customer Summary */}
           <Card className="p-4">
-            <div className="flex items-center gap-2 mb-3">
-              <Mail className="h-4 w-4 text-[#635BFF]" />
-              <h2 className="text-xs font-semibold text-[#111827] uppercase tracking-wider">Customer & Context</h2>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <Mail className="h-4 w-4 text-[#635BFF]" />
+                <h2 className="text-xs font-semibold text-[#111827] uppercase tracking-wider">Customer & Context</h2>
+              </div>
+              {ticket.customer_id && (
+                <button
+                  type="button"
+                  onClick={() => setCustomerModalId(ticket.customer_id)}
+                  className="text-[11px] font-semibold text-[#635BFF] hover:underline cursor-pointer"
+                >
+                  View Profile
+                </button>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-2.5 text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3">
               <div>
@@ -745,6 +758,12 @@ export default function TicketDetailView({ ticketId, onBack }) {
           </div>
         </form>
       </Modal>
+
+      <CustomerDetailModal
+        customerId={customerModalId}
+        onClose={() => setCustomerModalId(null)}
+        onSelectTicket={onSelectTicket}
+      />
     </div>
   );
 }

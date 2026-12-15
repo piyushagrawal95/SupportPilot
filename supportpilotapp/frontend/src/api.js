@@ -164,6 +164,7 @@ export const api = {
 
   // Users & Staff Management (Admin)
   getUsersOverview: (search) => apiRequest(`/api/users/overview${search ? `?search=${encodeURIComponent(search)}` : ""}`),
+  getCustomerDetails: (id) => apiRequest(`/api/users/customers/${id}`),
   updateStaffRole: (id, role) => apiRequest(`/api/users/staff/${id}/role`, { method: "PUT", body: JSON.stringify({ role }) }),
   deleteStaffUser: (id) => apiRequest(`/api/users/staff/${id}`, { method: "DELETE" }),
   deleteCustomer: (id) => apiRequest(`/api/users/customers/${id}`, { method: "DELETE" }),

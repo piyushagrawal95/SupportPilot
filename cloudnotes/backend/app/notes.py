@@ -1,16 +1,21 @@
+import html
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.auth import current_user
 from app.billing import get_billing_status
 from app.db import pool
 from app.ai import generate_note_from_ai, assist_existing_note
+from app.rate_limit import check_ai_rate_limit
 
 router=APIRouter(prefix="/notes",tags=["notes"])
 
 FREE_NOTE_LIMIT=10
+MAX_NOTE_VERSIONS=30
 
 
 def is_pro(user_id: str) -> bool:
@@ -76,14 +81,29 @@ def create_note(body: NoteIn, user=Depends(current_user)):
     return row
 
 
+def _save_version_snapshot(conn, note_id: int, user_id: str, old_title: str, old_body: str) -> None:
+    conn.execute(
+        "insert into note_versions (note_id, user_id, title, body) values (%s, %s::uuid, %s, %s)",
+        (note_id, user_id, old_title, old_body),
+    )
+    conn.execute(
+        "delete from note_versions where note_id = %s and id not in ("
+        "select id from note_versions where note_id = %s order by id desc limit %s"
+        ")",
+        (note_id, note_id, MAX_NOTE_VERSIONS),
+    )
+
+
 @router.put("/{note_id}")
 def update_note(note_id: int, body: NotePatch, user=Depends(current_user)):
     if (body.pinned is not None or body.tags is not None) and not is_pro(user["id"]):
         need_pro("Pinning and tags are")
     sets, params = [], []
+    new_title = None
     if body.title is not None:
+        new_title = body.title.strip() or "Untitled"
         sets.append("title=%s")
-        params.append(body.title.strip() or "Untitled")
+        params.append(new_title)
     if body.body is not None:
         sets.append("body=%s")
         params.append(body.body)
@@ -96,11 +116,62 @@ def update_note(note_id: int, body: NotePatch, user=Depends(current_user)):
     if not sets:
         raise HTTPException(422, "Nothing to update")
     with pool.connection() as conn:
+        existing = conn.execute(
+            "select id, title, body from notes where id=%s and user_id=%s::uuid for update",
+            (note_id, user["id"]),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(404, "Note not found")
+        title_changed = new_title is not None and new_title != existing["title"]
+        body_changed = body.body is not None and body.body != existing["body"]
+        if title_changed or body_changed:
+            _save_version_snapshot(conn, note_id, user["id"], existing["title"], existing["body"])
         row = conn.execute(f"update notes set {', '.join(sets)}, updated_at=now() where id=%s and user_id=%s::uuid returning {COLS}",
                            (*params, note_id, user["id"])).fetchone()
-    if not row:
-        raise HTTPException(404, "Note not found")
     return row
+
+
+@router.get("/{note_id}/versions")
+def list_note_versions(note_id: int, user=Depends(current_user)):
+    with pool.connection() as conn:
+        owned = conn.execute(
+            "select id from notes where id=%s and user_id=%s::uuid",
+            (note_id, user["id"]),
+        ).fetchone()
+        if not owned:
+            raise HTTPException(404, "Note not found")
+        rows = conn.execute(
+            "select id, note_id, title, body, created_at from note_versions "
+            "where note_id=%s and user_id=%s::uuid order by id desc limit %s",
+            (note_id, user["id"], MAX_NOTE_VERSIONS),
+        ).fetchall()
+    return {"versions": [dict(r) for r in rows]}
+
+
+@router.post("/{note_id}/versions/{version_id}/restore")
+def restore_note_version(note_id: int, version_id: int, user=Depends(current_user)):
+    with pool.connection() as conn:
+        current = conn.execute(
+            "select id, title, body from notes where id=%s and user_id=%s::uuid for update",
+            (note_id, user["id"]),
+        ).fetchone()
+        if not current:
+            raise HTTPException(404, "Note not found")
+        ver = conn.execute(
+            "select id, title, body from note_versions "
+            "where id=%s and note_id=%s and user_id=%s::uuid",
+            (version_id, note_id, user["id"]),
+        ).fetchone()
+        if not ver:
+            raise HTTPException(404, "Version not found")
+        if ver["title"] != current["title"] or ver["body"] != current["body"]:
+            _save_version_snapshot(conn, note_id, user["id"], current["title"], current["body"])
+        restored = conn.execute(
+            f"update notes set title=%s, body=%s, updated_at=now() "
+            f"where id=%s and user_id=%s::uuid returning {COLS}",
+            (ver["title"], ver["body"], note_id, user["id"]),
+        ).fetchone()
+    return restored
 
 
 @router.delete("/{note_id}")
@@ -112,16 +183,50 @@ def delete_note(note_id: int, user=Depends(current_user)):
     return {"ok": True}
 
 
-@router.get("/{note_id}/export", response_class=PlainTextResponse)
-def export_note(note_id: int, user=Depends(current_user)):
+@router.get("/{note_id}/export")
+def export_note(
+    note_id: int,
+    format: Literal["md", "html", "json"] = Query(default="md"),
+    user=Depends(current_user),
+):
     if not is_pro(user["id"]):
         need_pro("Export is a")
     with pool.connection() as conn:
-        row = conn.execute("select title, body, tags from notes where id=%s and user_id=%s::uuid", (note_id, user["id"])).fetchone()
+        row = conn.execute(
+            "select title, body, tags, created_at, updated_at from notes where id=%s and user_id=%s::uuid",
+            (note_id, user["id"]),
+        ).fetchone()
     if not row:
         raise HTTPException(404, "Note not found")
+    if format == "json":
+        return JSONResponse(
+            content={
+                "title": row["title"],
+                "body": row["body"],
+                "tags": list(row["tags"] or []),
+                "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+                "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
+            }
+        )
+    if format == "html":
+        safe_title = html.escape(row["title"] or "Untitled")
+        safe_body = html.escape(row["body"] or "")
+        tags_html = (
+            f"<p class='tags'>Tags: {html.escape(', '.join(row['tags']))}</p>"
+            if row.get("tags")
+            else ""
+        )
+        doc = (
+            "<!doctype html>\n<html lang='en'>\n<head>\n<meta charset='utf-8'>\n"
+            f"<title>{safe_title}</title>\n"
+            "<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:760px;margin:2.5rem auto;padding:0 1.25rem;color:#0f172a;line-height:1.65}"
+            "h1{border-bottom:1px solid #e2e8f0;padding-bottom:.5rem}.tags{color:#64748b;font-size:.9rem}"
+            "pre{white-space:pre-wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:1rem;font-family:ui-monospace,monospace}</style>\n"
+            f"</head>\n<body>\n<h1>{safe_title}</h1>\n{tags_html}\n<pre>{safe_body}</pre>\n</body>\n</html>\n"
+        )
+        return HTMLResponse(content=doc)
     tags = f"\ntags: {', '.join(row['tags'])}" if row["tags"] else ""
-    return f"# {row['title']}{tags}\n\n{row['body']}\n"
+    return PlainTextResponse(f"# {row['title']}{tags}\n\n{row['body']}\n")
 
 
 class AIGenerateIn(BaseModel):
@@ -170,6 +275,7 @@ def _save_generated_note(user_id: str, pro: bool, generated: dict):
 @router.post("/ai-generate")
 async def ai_generate_note(body: AIGenerateIn, user=Depends(current_user)):
     pro = await run_in_threadpool(is_pro, user["id"])
+    await run_in_threadpool(check_ai_rate_limit, str(user["id"]), pro=pro, kind="ai_generate")
     if body.auto_save:
         await run_in_threadpool(_preflight_ai_note_limit, user["id"], pro)
 
@@ -185,5 +291,7 @@ async def ai_generate_note(body: AIGenerateIn, user=Depends(current_user)):
 
 @router.post("/ai-assist")
 async def ai_assist_note(body: AIAssistIn, user=Depends(current_user)):
+    pro = await run_in_threadpool(is_pro, user["id"])
+    await run_in_threadpool(check_ai_rate_limit, str(user["id"]), pro=pro, kind="ai_assist")
     res = await assist_existing_note(body.content, body.action)
     return {"result": res, "action": body.action}
