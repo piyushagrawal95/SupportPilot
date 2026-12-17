@@ -34,7 +34,18 @@ router = APIRouter(prefix="/evaluation", tags=["evaluation"])
 
 
 class StartRunIn(BaseModel):
-    scope: Literal["all", "cloudnotes", "supportpilot", "ai_eval", "regression", "selected", "retry_failed"] = "all"
+    scope: Literal[
+        "all",
+        "cloudnotes",
+        "supportpilot",
+        "ai_eval",
+        "regression",
+        "approvals",
+        "frontend",
+        "backend",
+        "selected",
+        "retry_failed",
+    ] = "all"
     selected_ids: list[str] | None = None
     source_run_id: int | None = None
 

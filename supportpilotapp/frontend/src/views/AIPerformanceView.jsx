@@ -112,7 +112,7 @@ export default function AIPerformanceView({ onSelectTicket }) {
             }`}
           >
             <FlaskConical className="h-3.5 w-3.5" />
-            <span>Live Testing &amp; Evaluation</span>
+            <span>Live Testing &amp; Approval Verification</span>
           </button>
         </div>
       </div>

@@ -17,9 +17,11 @@ import traceback as tb_mod
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+from unittest.mock import MagicMock, patch
 import httpx
 import stripe
 
+from app.api import approvals as approvals_api
 from app.core.config import settings
 from app.core.security import create_access_token, decode_access_token
 from app.db.pool import pool
@@ -560,6 +562,143 @@ def _test_approval_workflows(step: Callable[[str], None]) -> dict[str, Any]:
     }
 
 
+def _test_approval_stripe_failure_isolation(step: Callable[[str], None]) -> dict[str, Any]:
+    step("Simulating Stripe Refund.create error in execute_refund() with isolated mock DB")
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.side_effect = [
+        None,  # existing action lookup -> none
+        {"id": 901},  # insert pending action returning id
+    ]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+
+    with (
+        patch("app.services.actions.stripe.Charge.retrieve", return_value={
+            "id": "ch_mock_fail", "customer": "cus_mock", "status": "succeeded",
+            "paid": True, "disputed": False, "amount": 8000, "amount_refunded": 0,
+        }),
+        patch("app.services.actions.stripe.Refund.create", side_effect=stripe.error.APIError("Simulated Stripe outage")),
+    ):
+        res = actions.execute_refund(
+            mock_pool,
+            ticket_id=777,
+            stripe_customer_id="cus_mock",
+            charge_id="ch_mock_fail",
+            amount_cents=8000,
+            executed_by="ai_after_approval",
+            approval_id=501,
+            conn=mock_conn,
+        )
+
+    finish_calls = [
+        c for c in mock_conn.execute.call_args_list
+        if "update actions set status=" in str(c.args[0]).lower()
+    ]
+    marked_failed = bool(finish_calls and finish_calls[-1].args[1][0] == "failed")
+    ok = res.status == "failed" and marked_failed
+    return {
+        "status": "PASS" if ok else "FAIL",
+        "actual_result": f"execute_refund returned status={res.status}, action_row_marked_failed={marked_failed}",
+        "response_snapshot": {"result_status": res.status, "reason": res.reason, "marked_failed": marked_failed},
+        "error_message": None if ok else "Stripe error did not mark action as failed cleanly",
+    }
+
+
+def _test_approval_duplicate_idempotency(step: Callable[[str], None]) -> dict[str, Any]:
+    step("Verifying execute_refund() returns already_done without calling Stripe when idempotency row is done")
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = {
+        "id": 902, "status": "done", "stripe_ref": "re_existing_123",
+    }
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+
+    with patch("app.services.actions.stripe.Refund.create") as refund_spy:
+        res = actions.execute_refund(
+            mock_pool,
+            ticket_id=778,
+            stripe_customer_id="cus_mock",
+            charge_id="ch_mock_dup",
+            amount_cents=8000,
+            executed_by="ai_after_approval",
+            approval_id=502,
+            conn=mock_conn,
+        )
+        stripe_called = refund_spy.called
+
+    ok = res.status == "already_done" and res.stripe_ref == "re_existing_123" and not stripe_called
+    return {
+        "status": "PASS" if ok else "FAIL",
+        "actual_result": f"status={res.status}, stripe_ref={res.stripe_ref}, stripe_called={stripe_called}",
+        "response_snapshot": {"status": res.status, "stripe_ref": res.stripe_ref, "stripe_called": stripe_called},
+        "error_message": None if ok else "Duplicate refund protection called Stripe or did not return already_done",
+    }
+
+
+def _test_approval_ok_false_and_filters_contract(step: Callable[[str], None]) -> dict[str, Any]:
+    step("Verifying decide_approval returns HTTP 200 {ok: False, approval_status: 'failed'} on refund execution failure")
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = {
+        "id": 601, "ticket_id": 888, "action_type": "refund", "stripe_charge_id": "ch_601",
+        "stripe_customer_id": "cus_601", "amount_cents": 8000, "status": "pending",
+        "expires_at": datetime.now(timezone.utc) + timedelta(hours=12),
+        "use_case": "refund", "assigned_agent_id": None, "customer_email": "test@example.com",
+        "evidence": {"linked_ticket_ids": [888]},
+    }
+    mock_conn.execute.return_value.fetchall.return_value = [{"ticket_id": 888, "email": "test@example.com"}]
+    mock_pool = MagicMock()
+    mock_pool.connection.return_value.__enter__.return_value = mock_conn
+
+    with (
+        patch.object(approvals_api, "pool", mock_pool),
+        patch.object(approvals_api.emailer, "send_once"),
+        patch.object(approvals_api.audit, "record_audit"),
+        patch.object(approvals_api.actions, "execute_refund", return_value=actions.ActionResult("failed", "Stripe error 502")),
+    ):
+        payload = approvals_api.decide_approval(
+            601,
+            approvals_api.ApprovalDecisionIn(decision="approved", reason="QA failure contract check"),
+            {"id": 9, "name": "Kashish", "role": "approver", "email": "kashish@cloudnotes.com"},
+        )
+
+    filters_ok = {"all", "pending", "approved", "failed", "stale", "rejected", "expired"}.issubset(
+        approvals_api.ALLOWED_STATUS_FILTERS
+    )
+    ok = (
+        isinstance(payload, dict)
+        and payload.get("ok") is False
+        and payload.get("status") == "execution_failed"
+        and payload.get("approval_status") == "failed"
+        and filters_ok
+    )
+    return {
+        "status": "PASS" if ok else "FAIL",
+        "actual_result": f"payload={payload}, filters_supported={filters_ok}",
+        "response_snapshot": {"payload": payload, "allowed_filters": sorted(approvals_api.ALLOWED_STATUS_FILTERS)},
+        "error_message": None if ok else "decide_approval ok:false or status filter contract mismatch",
+    }
+
+
+def _test_frontend_approval_bugfix_deployed(step: Callable[[str], None]) -> dict[str, Any]:
+    urls = _live_urls()
+    step(f"Checking live SupportPilot frontend bundle at {urls['supportpilot_frontend']} for approval bugfix & status filters")
+    with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+        html = client.get(urls["supportpilot_frontend"]).text
+        assets = re.findall(r'/assets/index-[^"]+\.js', html)
+        if not assets:
+            return {"status": "FAIL", "actual_result": "No compiled JS asset found", "error_message": "Missing Vite index bundle"}
+        js_txt = client.get(urls["supportpilot_frontend"] + assets[0]).text
+    has_fix = "Approval failed:" in js_txt and "stale billing state" in js_txt and "All Records" in js_txt
+    has_filters = "Failed" in js_txt and "Stale" in js_txt and "Expired" in js_txt
+    ok = has_fix and has_filters
+    return {
+        "status": "PASS" if ok else "FAIL",
+        "actual_result": f"Bundle {assets[0]} verified (ok_false_fix={has_fix}, status_filters={has_filters})",
+        "response_snapshot": {"bundle": assets[0], "ok_false_fix": has_fix, "status_filters": has_filters},
+        "error_message": None if ok else "Deployed Vercel bundle does not yet include the approval ok:false fix & filters",
+    }
+
+
 def _test_kill_switch_and_watching(step: Callable[[str], None]) -> dict[str, Any]:
     step("Testing Kill Switch (ai_enabled=False), Watching Mode, and Auto-Mode OFF gates")
     now = datetime.now(timezone.utc)
@@ -915,6 +1054,50 @@ def _build_test_catalog() -> list[dict[str, Any]]:
             "fn": _test_approval_workflows,
         },
         {
+            "test_id": "APR-02",
+            "name": "Approval Refund Execution Stripe Failure Isolation",
+            "category": "approval_workflows",
+            "application": "supportpilot",
+            "description": "Simulates a Stripe API failure inside execute_refund() and verifies action status becomes 'failed' without false success.",
+            "input_summary": "execute_refund() with mocked stripe.Refund.create APIError",
+            "expected_behavior": "ActionResult(status='failed') and DB action row updated to status='failed'",
+            "api_endpoint": "services.actions.execute_refund",
+            "fn": _test_approval_stripe_failure_isolation,
+        },
+        {
+            "test_id": "APR-03",
+            "name": "Approval Refund Duplicate & Idempotency Protection",
+            "category": "approval_workflows",
+            "application": "supportpilot",
+            "description": "Verifies an already-completed idempotency row returns already_done without invoking Stripe Refund.create.",
+            "input_summary": "execute_refund() when actions.status='done'",
+            "expected_behavior": "Returns already_done with existing stripe_ref and 0 Stripe calls",
+            "api_endpoint": "services.actions.execute_refund",
+            "fn": _test_approval_duplicate_idempotency,
+        },
+        {
+            "test_id": "APR-04",
+            "name": "Approval Decide HTTP 200 ok:False & Status Filter Contract",
+            "category": "approval_workflows",
+            "application": "supportpilot",
+            "description": "Verifies decide_approval returns ok=False, status=execution_failed, approval_status=failed when Stripe fails, and supports all status filters.",
+            "input_summary": "POST /api/approvals/{id}/decide with failed execute_refund",
+            "expected_behavior": "ok=False payload + failed/stale/approved/rejected/expired filters supported",
+            "api_endpoint": "/api/approvals/{id}/decide",
+            "fn": _test_approval_ok_false_and_filters_contract,
+        },
+        {
+            "test_id": "APR-05",
+            "name": "Live Frontend Approval Bugfix & Status Filters Check",
+            "category": "approval_workflows",
+            "application": "supportpilot",
+            "description": "Verifies live SupportPilot Vercel bundle includes the ok:False error handling fix and status filter tabs.",
+            "input_summary": "GET https://supportpilotai.vercel.app/ compiled bundle inspection",
+            "expected_behavior": "Bundle contains approval ok:False handler and Failed/Stale/Expired filters",
+            "api_endpoint": "https://supportpilotai.vercel.app/",
+            "fn": _test_frontend_approval_bugfix_deployed,
+        },
+        {
             "test_id": "SW-01",
             "name": "Kill Switch, Watching Mode & Auto-Mode OFF Gates",
             "category": "kill_switch_watching_mode",
@@ -988,6 +1171,20 @@ def select_tests_for_scope(
         return [t for t in TEST_CATALOG if t["application"] in ("cloudnotes", "both")]
     if scope == "supportpilot":
         return [t for t in TEST_CATALOG if t["application"] in ("supportpilot", "both")]
+    if scope == "approvals":
+        return [t for t in TEST_CATALOG if t["category"] == "approval_workflows"]
+    if scope == "frontend":
+        return [
+            t
+            for t in TEST_CATALOG
+            if t["category"] in ("frontend_ui_navigation",) or t["test_id"] in ("APR-05", "CN-API-01")
+        ]
+    if scope == "backend":
+        return [
+            t
+            for t in TEST_CATALOG
+            if t["category"] != "frontend_ui_navigation" and t["test_id"] != "APR-05"
+        ]
     if scope == "ai_eval":
         return [t for t in TEST_CATALOG if t["category"] in ("cloudnotes_ai_copilot", "supportpilot_ai_responses", "llm_judge_evaluation")]
     if scope == "regression":

@@ -661,6 +661,30 @@ export default function LiveTestingDashboard() {
                 variant="secondary"
                 size="sm"
                 disabled={!isAdmin || isRunActive || Boolean(startingScope)}
+                onClick={() => handleStartRun("approvals")}
+              >
+                <span>Run Approval Workflow Tests</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!isAdmin || isRunActive || Boolean(startingScope)}
+                onClick={() => handleStartRun("frontend")}
+              >
+                <span>Run Frontend Tests</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!isAdmin || isRunActive || Boolean(startingScope)}
+                onClick={() => handleStartRun("backend")}
+              >
+                <span>Run Backend Tests</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!isAdmin || isRunActive || Boolean(startingScope)}
                 onClick={() => handleStartRun("cloudnotes")}
               >
                 <span>Run CloudNotes Tests</span>

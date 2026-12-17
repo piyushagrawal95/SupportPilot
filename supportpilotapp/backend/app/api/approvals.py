@@ -46,18 +46,27 @@ def _collect_ticket_emails(conn, ticket_ids: list[int]) -> dict[int, str]:
     return {r["ticket_id"]: r["email"] for r in rows if r.get("email")}
 
 
+ALLOWED_STATUS_FILTERS = frozenset({
+    "all", "pending", "approved", "rejected", "failed", "stale", "expired", "cancelled"
+})
+
+
 @router.get("")
 def list_approvals(
     status_filter: str | None = Query(default="pending", alias="status"),
     limit: int = Query(default=100, le=500),
     _: dict = Depends(get_current_staff),
 ):
+    normalized_filter = (status_filter or "pending").strip().lower()
+    if normalized_filter not in ALLOWED_STATUS_FILTERS:
+        raise HTTPException(status_code=400, detail=f"Invalid status filter: {status_filter}")
+
     with pool.connection() as conn:
         where = "1=1"
         params = []
-        if status_filter and status_filter != "all":
+        if normalized_filter != "all":
             where += " and a.status = %s"
-            params.append(status_filter)
+            params.append(normalized_filter)
 
         sql = f"""
             select a.*,
@@ -67,12 +76,27 @@ def list_approvals(
                    t.stripe_customer_id,
                    t.use_case,
                    coalesce(c.email, c2.email) as customer_email,
-                   su.name as decided_by_name
+                   su.name as decided_by_name,
+                   act.action_status,
+                   act.stripe_ref,
+                   act.action_error,
+                   act.action_completed_at
             from approvals a
             join tickets t on a.ticket_id = t.id
             left join customers c on t.customer_id = c.id
             left join customers c2 on c2.cloudnotes_user_id::text = t.customer_ref
             left join staff_users su on a.decided_by = su.id
+            left join lateral (
+                select status as action_status,
+                       stripe_ref,
+                       error as action_error,
+                       completed_at as action_completed_at
+                from actions
+                where approval_id = a.id
+                   or (ticket_id = a.ticket_id and stripe_charge_id = a.stripe_charge_id and a.stripe_charge_id is not null)
+                order by id desc
+                limit 1
+            ) act on true
             where {where}
             order by a.created_at desc
             limit %s
@@ -94,12 +118,27 @@ def get_approval(approval_id: int, _: dict = Depends(get_current_staff)):
                    t.stripe_customer_id,
                    t.use_case,
                    coalesce(c.email, c2.email) as customer_email,
-                   su.name as decided_by_name
+                   su.name as decided_by_name,
+                   act.action_status,
+                       act.stripe_ref,
+                       act.action_error,
+                       act.action_completed_at
             from approvals a
             join tickets t on a.ticket_id = t.id
             left join customers c on t.customer_id = c.id
             left join customers c2 on c2.cloudnotes_user_id::text = t.customer_ref
             left join staff_users su on a.decided_by = su.id
+            left join lateral (
+                select status as action_status,
+                       stripe_ref,
+                       error as action_error,
+                       completed_at as action_completed_at
+                from actions
+                where approval_id = a.id
+                   or (ticket_id = a.ticket_id and stripe_charge_id = a.stripe_charge_id and a.stripe_charge_id is not null)
+                order by id desc
+                limit 1
+            ) act on true
             where a.id = %s
             """,
             (approval_id,),
@@ -338,7 +377,13 @@ def decide_approval(
                                             "ticket_id": tid,
                                         })
                                 conn.commit()
-                                result_payload = {"ok": True, "status": "approved", "action_type": "cancel_subscription"}
+                                result_payload = {
+                                    "ok": True,
+                                    "status": "approved",
+                                    "action_type": "cancel_subscription",
+                                    "action_status": res.status,
+                                    "stripe_ref": (sub_state or {}).get("id") or res.stripe_ref,
+                                }
                     else:
                         new_app_status = "stale" if res.status == "rejected" else "failed"
                         err_text = res.reason or res.message

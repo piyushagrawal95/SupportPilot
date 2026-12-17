@@ -1,7 +1,11 @@
 import React, { useState, useEffect } from "react";
-import { CheckCircle2, XCircle, AlertCircle, Shield, ArrowRight, Loader2 } from "lucide-react";
+import { CheckCircle2, XCircle, AlertCircle, Shield, ArrowRight } from "lucide-react";
 import { api } from "../api";
 import { LoadingState, Spinner } from "../components/ui";
+import {
+  normalizeApprovalDecisionResponse,
+  normalizeApprovalError,
+} from "../utils/approvalResponse";
 
 export default function ApproveTokenView({ token }) {
   const [loading, setLoading] = useState(true);
@@ -9,6 +13,7 @@ export default function ApproveTokenView({ token }) {
   const [error, setError] = useState(null);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
   const [completed, setCompleted] = useState(null);
 
   useEffect(() => {
@@ -31,27 +36,42 @@ export default function ApproveTokenView({ token }) {
 
   const handleDecision = async (decision) => {
     if (!reason.trim()) {
-      alert("Please provide a brief reason for this decision.");
+      setSubmitError("Please provide a brief reason for this decision.");
       return;
     }
     setSubmitting(true);
+    setSubmitError(null);
     try {
-      const res = await api.decideApprovalByToken(token, decision, reason);
-      if (decision === "approved" && res && res.ok === false) {
-        setCompleted({
-          decision: "failed",
-          message: `Approval could not be executed (${res.error || "billing state changed"}). The ticket has been transferred to our support team for manual follow-up.`,
-        });
+      const res = await api.decideApprovalByToken(token, decision, reason.trim());
+      const outcome = normalizeApprovalDecisionResponse(res, decision);
+      if (!outcome.ok) {
+        if (outcome.closeModal) {
+          setCompleted({
+            decision: outcome.approvalStatus || "failed",
+            tone: outcome.tone,
+            message: `${outcome.message} The ticket has been transferred to our support team for manual follow-up.`,
+          });
+        } else {
+          setSubmitError(outcome.message);
+        }
       } else {
         setCompleted({
-          decision,
-          message: decision === "approved"
-            ? "Action approved and executed successfully! The customer and system audit logs have been updated."
-            : "Action rejected. The request has been flagged for human review.",
+          decision: outcome.approvalStatus || decision,
+          tone: outcome.tone,
+          message: outcome.message,
         });
       }
     } catch (err) {
-      alert(err.message || "Failed to submit approval decision.");
+      const errOutcome = normalizeApprovalError(err);
+      if (errOutcome.closeModal) {
+        setCompleted({
+          decision: "error",
+          tone: errOutcome.tone,
+          message: errOutcome.message,
+        });
+      } else {
+        setSubmitError(errOutcome.message);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -161,6 +181,12 @@ export default function ApproveTokenView({ token }) {
           <span className="text-xs font-semibold text-[#635BFF] block mb-1">AI Recommendation & Evidence</span>
           <p className="text-xs text-[#111827] leading-relaxed">{approval.ai_suggestion}</p>
         </div>
+
+        {submitError && (
+          <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+            {submitError}
+          </div>
+        )}
 
         <div className="space-y-3 mb-6">
           {approval.token_approver_email && (
