@@ -53,7 +53,7 @@ export default function AIPerformanceView({ onSelectTicket }) {
   const avgTimeSeconds = data?.average_resolution_seconds || 0;
 
   return (
-    <div className="p-8 space-y-8 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-8 space-y-8 max-w-7xl mx-auto min-w-0 w-full">
       {/* Header & Section Tabs */}
       <div className="flex flex-col gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -112,7 +112,7 @@ export default function AIPerformanceView({ onSelectTicket }) {
             }`}
           >
             <FlaskConical className="h-3.5 w-3.5" />
-            <span>Live Testing &amp; Approval Verification</span>
+            <span>Complete Product QA &amp; AI Evaluation</span>
           </button>
         </div>
       </div>

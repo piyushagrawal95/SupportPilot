@@ -918,7 +918,7 @@ export default function ChatWidget({ session, onBillingChange }) {
           });
         }}
         aria-expanded={open}
-        className="pointer-events-auto ml-auto relative flex items-center gap-2.5 rounded-full bg-[#635BFF] hover:bg-[#5248F5] px-5 py-3 text-xs font-semibold text-white shadow-lg shadow-[#635BFF]/25 transition-all hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
+        className="pointer-events-auto ml-auto relative flex items-center gap-2 rounded-full bg-[#635BFF] hover:bg-[#5248F5] px-3.5 py-2 sm:px-5 sm:py-3 text-xs font-semibold text-white shadow-lg shadow-[#635BFF]/25 transition-all hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
       >
         <span className="h-2.5 w-2.5 rounded-full bg-[#38BDF8] ring-2 ring-white/30" />
         <span>{open ? "Close Support" : "Support Chat"}</span>

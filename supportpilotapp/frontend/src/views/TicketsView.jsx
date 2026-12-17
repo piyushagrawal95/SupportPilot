@@ -107,7 +107,7 @@ export default function TicketsView({ onSelectTicket }) {
   }, {});
 
   return (
-    <div className="p-4 sm:p-6 space-y-5 max-w-7xl mx-auto text-[#111827]">
+    <div className="p-4 sm:p-6 space-y-5 max-w-7xl mx-auto text-[#111827] min-w-0 w-full">
       {/* Header & Controls */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -178,7 +178,7 @@ export default function TicketsView({ onSelectTicket }) {
       </div>
 
       {/* Status Filter Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex flex-wrap items-center gap-2 pb-1">
         {statusTabs.map((tab) => {
           const isActive = statusFilter === tab.id;
           const count = tab.id === "all" ? tickets.length : countsByStatus[tab.id] || 0;

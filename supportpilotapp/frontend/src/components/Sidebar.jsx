@@ -60,6 +60,7 @@ export default function Sidebar({
           icon: CheckCircle2,
           badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : null,
           badgeStyle: "bg-amber-500 text-[#111827]",
+          roles: ["admin", "approver"],
         },
       ],
     },
@@ -151,7 +152,9 @@ export default function Sidebar({
       {/* Navigation Groups */}
       <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
         {navGroups.map((group) => {
-          const visibleItems = group.items.filter((it) => !it.adminOnly || user?.role === "admin");
+          const visibleItems = group.items.filter(
+            (it) => (!it.adminOnly || user?.role === "admin") && (!it.roles || it.roles.includes(user?.role))
+          );
           if (visibleItems.length === 0) return null;
 
           return (

@@ -225,7 +225,12 @@ def understand(history: list[dict], new_message: str, raise_on_error: bool = Fal
         try:
             raw = chat_completion(messages, json_mode=True, max_tokens=1000, allow_cache=is_stateless_safe)
             u = _parse(raw)
-            resolved_imm = False if (saw_negated_imm and not imm_flag) else (bool(u.wants_immediate_cancel) or imm_flag)
+            has_cancel_intent = "cancel_subscription" in u.intents
+            resolved_imm = (
+                (False if (saw_negated_imm and not imm_flag) else (bool(u.wants_immediate_cancel) or imm_flag))
+                if has_cancel_intent
+                else False
+            )
             return u.model_copy(
                 update={
                     "requested_amount_cents": parsed_amount,

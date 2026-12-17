@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.auth import current_user
 from app.billing import get_billing_status
@@ -233,13 +233,28 @@ def export_note(
 
 class AIGenerateIn(BaseModel):
     prompt: str = Field(min_length=2, max_length=10_000)
-    style: str = Field(default="notes")
+    style: Literal["notes", "summary", "action_items", "study_guide"] = Field(default="notes")
     auto_save: bool = True
+
+    @field_validator("prompt")
+    @classmethod
+    def _validate_prompt_non_empty(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Prompt must contain at least 2 non-whitespace characters.")
+        return cleaned
 
 
 class AIAssistIn(BaseModel):
     content: str = Field(min_length=3, max_length=50_000)
-    action: str = Field(default="polish")
+    action: Literal["summarize", "polish", "action_items", "expand"] = Field(default="polish")
+
+    @field_validator("content")
+    @classmethod
+    def _validate_content_non_empty(cls, v: str) -> str:
+        if len(v.strip()) < 3:
+            raise ValueError("Note content must contain at least 3 non-whitespace characters.")
+        return v
 
 
 def _enforce_free_limit(conn, user_id: str, pro: bool) -> None:

@@ -16,6 +16,17 @@ import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { Spinner, LoadingState } from "../components/ui";
 
+function formatWaitDuration(totalSeconds) {
+  const sec = Math.max(0, Number(totalSeconds) || 0);
+  if (sec < 60) return `${sec}s`;
+  const mins = Math.floor(sec / 60);
+  if (mins < 60) return `${mins}m ${sec % 60}s`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ${mins % 60}m`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ${hours % 24}h`;
+}
+
 export default function LiveChatsView({
   liveQueue = [],
   myChats: parentMyChats,
@@ -559,9 +570,9 @@ export default function LiveChatsView({
                     <tr key={c.id} className="hover:bg-[#F8FAFC]">
                       <td className="px-4 py-2.5 font-mono font-semibold text-[#635BFF]">#{c.id}</td>
                       <td className="px-4 py-2.5 text-[#111827]">{c.customer_email || "Customer"}</td>
-                      <td className="px-4 py-2.5 font-mono text-[#64748B]">{c.status}</td>
+                      <td className="px-4 py-2.5 font-mono text-[#64748B] capitalize">{(c.status || "").replaceAll("_", " ")}</td>
                       <td className="px-4 py-2.5 font-semibold text-[#111827]">{c.agent_name || "Unassigned"}</td>
-                      <td className="px-4 py-2.5 font-mono text-[#64748B]">{c.seconds_waiting ?? 0}s</td>
+                      <td className="px-4 py-2.5 font-mono text-[#64748B]">{formatWaitDuration(c.seconds_waiting)}</td>
                       <td className="px-4 py-2.5 text-right">
                         <button
                           type="button"

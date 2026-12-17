@@ -28,6 +28,7 @@ export default function SettingsView() {
   const [data, setData] = useState(null);
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveWarning, setSaveWarning] = useState(null);
@@ -60,6 +61,7 @@ export default function SettingsView() {
 
   const fetchSettings = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [res, healthRes] = await Promise.all([
         api.getSettings(),
@@ -80,6 +82,7 @@ export default function SettingsView() {
       setLlmBaseUrl(s.llm_base_url || res.llm?.base_url || "");
     } catch (err) {
       console.error(err);
+      setLoadError(err?.message || "Failed to load system settings.");
     } finally {
       setLoading(false);
     }
@@ -184,10 +187,27 @@ export default function SettingsView() {
     );
   }
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div className="p-8 flex items-center justify-center min-h-[50vh]">
         <LoadingState message="Loading system configuration — please wait a moment…" />
+      </div>
+    );
+  }
+
+  if (loadError || !data) {
+    return (
+      <div className="p-8 max-w-md mx-auto text-center space-y-4 pt-20">
+        <AlertTriangle className="h-10 w-10 text-rose-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900">Unable to load settings</h2>
+        <p className="text-xs text-slate-500">{loadError || "Configuration data is currently unavailable."}</p>
+        <button
+          type="button"
+          onClick={fetchSettings}
+          className="px-4 py-2 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] text-white text-xs font-semibold cursor-pointer"
+        >
+          Retry
+        </button>
       </div>
     );
   }

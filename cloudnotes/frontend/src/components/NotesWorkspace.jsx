@@ -100,7 +100,7 @@ export default function NotesWorkspace({
         {/* Left Column: Notes List & Search Sidebar */}
         <div className="md:col-span-4 bg-paper/60 rounded-2xl border border-line p-4 space-y-4">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[160px]">
+            <div className="relative flex-1 min-w-[130px]">
               <input
                 type="text"
                 value={searchQuery}

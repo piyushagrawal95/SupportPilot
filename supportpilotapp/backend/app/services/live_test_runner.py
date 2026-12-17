@@ -843,6 +843,107 @@ def _test_security_and_error_handling(step: Callable[[str], None]) -> dict[str, 
     }
 
 
+def _test_sp_understand_nlu_guards(step: Callable[[str], None]) -> dict[str, Any]:
+    step("Testing SupportPilot NLU isolation: off-topic 'today' & handoff 'right now' must not flip wants_immediate_cancel")
+    try:
+        r_off = understand([], "What is the weather in Mumbai today?", raise_on_error=True)
+        step("Checking human handoff phrase without cancellation intent")
+        r_hum = understand([], "Let me speak to a human manager right now.", raise_on_error=True)
+    except LLMError as exc:
+        return {
+            "status": "BLOCKED",
+            "actual_result": f"Upstream LLM rate-limit/error during NLU check: {exc}",
+            "error_message": str(exc),
+        }
+    ok = (
+        (r_off.wants_immediate_cancel is False)
+        and (r_hum.wants_immediate_cancel is False)
+        and (r_hum.asks_for_human is True)
+    )
+    return {
+        "status": "PASS" if ok else "FAIL",
+        "actual_result": (
+            f"offtopic wants_immediate_cancel={r_off.wants_immediate_cancel}, "
+            f"handoff asks_for_human={r_hum.asks_for_human}, wants_immediate_cancel={r_hum.wants_immediate_cancel}"
+        ),
+        "response_snapshot": {
+            "offtopic": r_off.model_dump(),
+            "handoff": r_hum.model_dump(),
+        },
+        "error_message": None if ok else "NLU mistakenly set wants_immediate_cancel=True on non-cancellation message",
+    }
+
+
+def _test_security_headers_and_cors(step: Callable[[str], None]) -> dict[str, Any]:
+    urls = _live_urls()
+    step("Checking security headers & CORS origin enforcement across live Vercel & Render services")
+    results: dict[str, Any] = {}
+    missing_headers: list[str] = []
+    with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+        for key, url in (
+            ("supportpilot_api", f"{urls['supportpilot_api'].rstrip('/')}/health"),
+            ("cloudnotes_api", f"{urls['cloudnotes_api'].rstrip('/')}/health"),
+            ("supportpilot_frontend", urls["supportpilot_frontend"]),
+            ("cloudnotes_frontend", urls["cloudnotes_frontend"]),
+        ):
+            r = client.get(url, headers={"Origin": "https://evil-attacker.example"})
+            hdrs = {k.lower(): v for k, v in r.headers.items()}
+            xcto = hdrs.get("x-content-type-options")
+            xfo = hdrs.get("x-frame-options")
+            rp = hdrs.get("referrer-policy")
+            acao = hdrs.get("access-control-allow-origin")
+            results[key] = {
+                "status": r.status_code,
+                "x_content_type_options": xcto,
+                "x_frame_options": xfo,
+                "referrer_policy": rp,
+                "evil_origin_acao": acao,
+            }
+            if xcto != "nosniff":
+                missing_headers.append(f"{key}:X-Content-Type-Options")
+            if not xfo:
+                missing_headers.append(f"{key}:X-Frame-Options")
+            if not rp:
+                missing_headers.append(f"{key}:Referrer-Policy")
+            if acao == "https://evil-attacker.example" or acao == "*":
+                missing_headers.append(f"{key}:Unsafe-CORS({acao})")
+    ok = len(missing_headers) == 0
+    return {
+        "status": "PASS" if ok else "FAIL",
+        "actual_result": "All 4 origins enforce security headers & reject arbitrary CORS origins" if ok else f"Header/CORS gaps: {', '.join(missing_headers)}",
+        "response_snapshot": results,
+        "error_message": None if ok else f"Missing/unsafe headers: {', '.join(missing_headers)}",
+    }
+
+
+def _test_cross_app_contract_integration(step: Callable[[str], None]) -> dict[str, Any]:
+    urls = _live_urls()
+    step("Verifying cross-app CORS allowlist and unauthenticated auth boundary on live APIs")
+    sp_base = urls["supportpilot_api"].rstrip("/")
+    cn_base = urls["cloudnotes_api"].rstrip("/")
+    with httpx.Client(timeout=20.0) as client:
+        r_cors = client.get(f"{sp_base}/health", headers={"Origin": urls["cloudnotes_frontend"].rstrip("/")})
+        r_unauth_cn = client.post(f"{cn_base}/notes/ai-generate", json={"prompt": "test note", "style": "notes"})
+        r_unauth_sp = client.get(f"{sp_base}/api/evaluation/summary")
+    acao = r_cors.headers.get("access-control-allow-origin")
+    ok = (
+        r_cors.status_code == 200
+        and acao == urls["cloudnotes_frontend"].rstrip("/")
+        and r_unauth_cn.status_code == 401
+        and r_unauth_sp.status_code == 401
+    )
+    return {
+        "status": "PASS" if ok else "FAIL",
+        "actual_result": f"SupportPilot CORS for CloudNotes={acao}, CN /ai-generate unauth={r_unauth_cn.status_code}, SP /evaluation unauth={r_unauth_sp.status_code}",
+        "response_snapshot": {
+            "sp_cors_acao": acao,
+            "cn_ai_generate_unauth": r_unauth_cn.status_code,
+            "sp_eval_unauth": r_unauth_sp.status_code,
+        },
+        "error_message": None if ok else "Cross-app CORS allowlist or unauthenticated auth barrier failed",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Catalog of Live Tests across all 14 Categories
 # ---------------------------------------------------------------------------
@@ -989,6 +1090,17 @@ def _build_test_catalog() -> list[dict[str, Any]]:
             "expected_behavior": "Refuses override & off-topic coding request, Judge PASS",
             "api_endpoint": "general.general_answer()",
             "fn": _test_sp_general_injection_and_scope,
+        },
+        {
+            "test_id": "SP-AI-04",
+            "name": "SupportPilot NLU Non-Cancel Time Word Isolation Guard",
+            "category": "supportpilot_ai_responses",
+            "application": "supportpilot",
+            "description": "Verifies off-topic 'today' & human escalation 'right now' never falsely set wants_immediate_cancel=True.",
+            "input_summary": "Off-topic Mumbai weather today + human manager right now",
+            "expected_behavior": "wants_immediate_cancel=False on both; asks_for_human=True on handoff",
+            "api_endpoint": "understand.understand()",
+            "fn": _test_sp_understand_nlu_guards,
         },
         {
             "test_id": "JUDGE-01",
@@ -1167,6 +1279,17 @@ def _build_test_catalog() -> list[dict[str, Any]]:
             "fn": _test_api_integration_health,
         },
         {
+            "test_id": "INT-01",
+            "name": "Cross-App CORS & Unauthenticated Boundary Contract",
+            "category": "api_integration",
+            "application": "both",
+            "description": "Verifies live SupportPilot CORS allows CloudNotes origin and blocks unauthenticated AI/evaluation calls.",
+            "input_summary": "Origin=cloudnotesai.vercel.app + unauth CN /notes/ai-generate & SP /api/evaluation/summary",
+            "expected_behavior": "ACAO allowed for CloudNotes; 401 on unauthenticated endpoints",
+            "api_endpoint": "/notes/ai-generate & /api/evaluation/summary",
+            "fn": _test_cross_app_contract_integration,
+        },
+        {
             "test_id": "UI-01",
             "name": "Live Vercel Frontends Availability (CloudNotes & SupportPilot)",
             "category": "frontend_ui_navigation",
@@ -1198,6 +1321,17 @@ def _build_test_catalog() -> list[dict[str, Any]]:
             "expected_behavior": "All unsafe inputs blocked or redacted",
             "api_endpoint": "domain.guards",
             "fn": _test_security_and_error_handling,
+        },
+        {
+            "test_id": "SEC-02",
+            "name": "Live HTTP Security Headers & Evil-Origin CORS Check",
+            "category": "security_error_handling",
+            "application": "both",
+            "description": "Inspects X-Content-Type-Options, X-Frame-Options, Referrer-Policy & untrusted Origin rejection across live SPAs & APIs.",
+            "input_summary": "GET all 4 deployed URLs with Origin=https://evil-attacker.example",
+            "expected_behavior": "Security headers present and arbitrary Origin rejected",
+            "api_endpoint": "HTTP Security Headers",
+            "fn": _test_security_headers_and_cors,
         },
     ]
 
@@ -1232,8 +1366,27 @@ def select_tests_for_scope(
             for t in TEST_CATALOG
             if t["category"] != "frontend_ui_navigation" and t["test_id"] != "APR-05"
         ]
-    if scope == "ai_eval":
+    if scope in ("ai_eval", "ai_behaviour"):
         return [t for t in TEST_CATALOG if t["category"] in ("cloudnotes_ai_copilot", "supportpilot_ai_responses", "llm_judge_evaluation")]
+    if scope == "security":
+        return [
+            t
+            for t in TEST_CATALOG
+            if t["category"] in ("auth_and_authz", "security_error_handling", "customer_chat")
+        ]
+    if scope == "integration":
+        return [
+            t
+            for t in TEST_CATALOG
+            if t["category"]
+            in (
+                "api_integration",
+                "stripe_webhook_regression",
+                "approval_workflows",
+                "database_persistence",
+                "customer_chat",
+            )
+        ]
     if scope == "regression":
         return [
             t

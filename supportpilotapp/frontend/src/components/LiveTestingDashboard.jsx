@@ -701,9 +701,25 @@ export default function LiveTestingDashboard() {
                 variant="secondary"
                 size="sm"
                 disabled={!isAdmin || isRunActive || Boolean(startingScope)}
-                onClick={() => handleStartRun("ai_eval")}
+                onClick={() => handleStartRun("ai_behaviour")}
               >
-                <span>Run AI Evaluation Tests</span>
+                <span>Run AI Behaviour Tests</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!isAdmin || isRunActive || Boolean(startingScope)}
+                onClick={() => handleStartRun("security")}
+              >
+                <span>Run Security Tests</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!isAdmin || isRunActive || Boolean(startingScope)}
+                onClick={() => handleStartRun("integration")}
+              >
+                <span>Run Integration Tests</span>
               </Button>
               <Button
                 variant="secondary"
@@ -728,7 +744,7 @@ export default function LiveTestingDashboard() {
                 onClick={() => handleStartRun("retry_failed", { source_run_id: activeRun.id })}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Retry Failed Tests</span>
+                <span>Run Failed Tests Again</span>
               </Button>
               {isRunActive && isAdmin && (
                 <Button

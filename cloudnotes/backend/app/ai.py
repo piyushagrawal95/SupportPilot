@@ -40,12 +40,42 @@ FORMAT_RULES = (
 )
 ACTION_INSTRUCTIONS = {
     "summarize": "Analyze the following note and generate a concise 3-5 bullet point Executive Summary using ONLY facts explicitly stated in the note. Never invent causes, outcomes, or remediation steps not present in the note.",
-    "polish": "Polish the following note for clarity, readability, and clean Markdown structure without altering the original meaning.",
+    "polish": "Polish the following note for clarity, readability, and clean Markdown structure without altering the original meaning or facts. Keep the user's language (if Hinglish or Hindi, polish naturally in that language without turning common words like 'kl'/'kal' (tomorrow) into proper nouns or inventing entities).",
     "action_items": "Extract all action items, tasks, and follow-ups from the following note into a structured markdown checklist (- [ ] task).",
-    "expand": "Expand the key concepts in this note concisely with clear explanations and practical real-world examples, finishing all Markdown sections and code blocks cleanly.",
+    "expand": "Expand and clarify the existing concepts in this note concisely with clear explanations and clean Markdown structure. Strictly preserve all stated facts and owners; NEVER invent specific statistics, percentages, latency numbers, dollar amounts, budgets, multi-week schedules/timelines, software tools, or fictional code snippets unless requested or already in the note. Finish all Markdown sections cleanly.",
 }
 
-async def call_groq_with_meta(messages: list[dict], max_tokens: int = 1500, json_mode: bool = False) -> tuple[str, str | None]:
+class _JsonValidateFailedError(Exception):
+    def __init__(self, failed_generation: str = ""):
+        self.failed_generation = failed_generation
+        super().__init__("AI response violated JSON format validation")
+
+
+def _looks_like_refusal(text: str) -> bool:
+    low = (text or "").strip().lower()
+    return any(
+        phrase in low
+        for phrase in (
+            "i'm sorry",
+            "i’m sorry",
+            "i cannot",
+            "i can't",
+            "can't comply",
+            "cannot comply",
+            "can't assist",
+            "cannot assist",
+            "not able to help",
+        )
+    )
+
+
+async def call_groq_with_meta(
+    messages: list[dict],
+    max_tokens: int = 1500,
+    json_mode: bool = False,
+    *,
+    raise_on_json_validate_failed: bool = False,
+) -> tuple[str, str | None]:
     if not settings.llm_api_key:
         raise HTTPException(status_code=503, detail="AI Note Copilot is not configured with an API key.")
 
@@ -71,6 +101,15 @@ async def call_groq_with_meta(messages: list[dict], max_tokens: int = 1500, json
 
     if res.status_code != 200:
         log.warning("CloudNotes AI engine HTTP %s: %s", res.status_code, res.text[:300])
+        if res.status_code == 400 and json_mode and raise_on_json_validate_failed:
+            try:
+                err_obj = res.json().get("error") or {}
+                if err_obj.get("code") == "json_validate_failed":
+                    raise _JsonValidateFailedError(str(err_obj.get("failed_generation") or ""))
+            except _JsonValidateFailedError:
+                raise
+            except Exception:
+                pass
         raise HTTPException(status_code=502, detail="AI engine returned an error. Please try again.")
 
     try:
@@ -161,12 +200,25 @@ async def generate_note_from_ai(prompt: str, style: str = "notes") -> dict:
     )
 
     user_prompt = f"Please generate a complete note in json format based on this input:\n\n{prompt}"
-    raw, finish_reason = await call_groq_with_meta([
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_prompt},
-    ], max_tokens=3000, json_mode=True)
-
-    data = _extract_json(raw) if finish_reason != "length" else None
+    data = None
+    try:
+        raw, finish_reason = await call_groq_with_meta(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            max_tokens=3000,
+            json_mode=True,
+            raise_on_json_validate_failed=True,
+        )
+        data = _extract_json(raw) if finish_reason != "length" else None
+    except _JsonValidateFailedError as exc:
+        if _looks_like_refusal(exc.failed_generation):
+            raise HTTPException(
+                status_code=400,
+                detail="Your request could not be processed as a note. Please enter a valid note topic or content.",
+            )
+        data = None
     if isinstance(data, dict) and str(data.get("body", "")).strip():
         raw_tags = data.get("tags")
         if not isinstance(raw_tags, list):
