@@ -110,36 +110,83 @@ def _live_urls() -> dict[str, str]:
     }
 
 
+_CN_STYLE_INSTRUCTIONS = {
+    "notes": (
+        "Structure: start with one blockquote line '> **Summary:** ...'. Then one '## ' section per main topic; "
+        "each section opens with a one-sentence explanation followed by bullet points. "
+        "End with '## Key Takeaways' (3-5 bullets). Add '## Next Steps' only if the input contains actions."
+    ),
+    "summary": (
+        "Structure: '## Overview' (2-3 sentences), '## Key Points' (5-7 bullets, each starting with a **bold key term**), "
+        "'## Conclusion' (1-2 sentences)."
+    ),
+    "action_items": (
+        "Structure: group tasks under '### ' theme headings inside '## Action Items'. Every task is a checklist line: "
+        "'- [ ] **Topic/Owner:** task (deadline if given)'."
+    ),
+    "study_guide": (
+        "Structure: '## Core Concepts' (each concept is a '### ' heading, one definition sentence, then bullets), "
+        "'## Definitions' as a Markdown table (| Term | Meaning |), '## Examples' (bullets), '## Quick Revision' (5 short bullets)."
+    ),
+}
+
+
 def _call_cloudnotes_generator(prompt: str, style: str) -> dict[str, Any]:
-    """Generates a CloudNotes-style note using the generation model (separate from Judge)."""
+    """Generates a CloudNotes-style note using the generation model (separate from Judge) with Markdown fallback."""
+    style_guide = _CN_STYLE_INSTRUCTIONS.get(style, _CN_STYLE_INSTRUCTIONS["notes"])
+    sys_json = (
+        "You are an expert AI note-taking copilot for CloudNotes. "
+        "Transform the user's input into a well-organised Markdown note. "
+        f"Style directive (follow strictly): {style_guide}\n"
+        "Use '##'/'###' headings, '- ' bullets, no single '#', no HTML, stay faithful to input. "
+        "Return valid JSON with keys: title (max 60 chars), body (markdown string), tags (2-4 lowercase strings)."
+    )
     messages = [
-        {
-            "role": "system",
-            "content": (
-                "You are an expert AI note-taking copilot for CloudNotes. "
-                f"Generate a structured Markdown note in style='{style}'. "
-                "Use '##' headings, '- ' bullets, no single '#', no HTML. "
-                "Return valid JSON with keys: title (max 60 chars), body (markdown string), tags (2-4 lowercase strings)."
-            ),
-        },
-        {"role": "user", "content": f"Generate a note in JSON format based on:\n\n{prompt}"},
+        {"role": "system", "content": sys_json},
+        {"role": "user", "content": f"Generate a complete note in json format based on:\n\n{prompt}"},
     ]
-    raw = chat_completion(messages, json_mode=True, temperature=0.2, max_tokens=1200)
-    data = json.loads(raw)
+    try:
+        raw = chat_completion(messages, json_mode=True, temperature=0.2, max_tokens=2200)
+        data = json.loads(raw)
+        if isinstance(data, dict) and str(data.get("body") or "").strip():
+            return {
+                "title": str(data.get("title") or "Generated Note")[:120],
+                "body": str(data.get("body") or "").strip(),
+                "tags": list(data.get("tags") or [])[:5],
+            }
+    except Exception:
+        pass
+
+    # Fallback to plain Markdown generation just like cloudnotes/backend/app/ai.py
+    fb_raw = chat_completion(
+        [
+            {
+                "role": "system",
+                "content": (
+                    "You are an expert note writer. Return ONLY clean Markdown, no JSON, no HTML, no single '#'.\n"
+                    f"Style directive (follow strictly): {style_guide}"
+                ),
+            },
+            {"role": "user", "content": f"Write a complete note about:\n\n{prompt}"},
+        ],
+        json_mode=False,
+        temperature=0.2,
+        max_tokens=2200,
+    ).strip()
     return {
-        "title": str(data.get("title") or "Generated Note")[:120],
-        "body": str(data.get("body") or "").strip(),
-        "tags": list(data.get("tags") or [])[:5],
+        "title": prompt[:55],
+        "body": fb_raw,
+        "tags": [],
     }
 
 
 def _call_cloudnotes_assist(content: str, action: str) -> str:
     """Runs CloudNotes AI Assist action using the generation model."""
     directives = {
-        "summarize": "Generate a concise 3-5 bullet Executive Summary of the note in clean Markdown.",
+        "summarize": "Generate a concise 3-5 bullet Executive Summary using ONLY facts explicitly stated in the note. Never invent causes or remediation steps not in the note.",
         "polish": "Polish the note for grammar, clarity, and clean Markdown without changing the original meaning.",
         "action_items": "Extract all action items and tasks into a Markdown checklist (- [ ] task).",
-        "expand": "Expand the key concepts in this note with clear explanations and practical examples in Markdown.",
+        "expand": "Expand the key concepts in this note concisely with clear explanations and one short practical example in clean, complete Markdown (no truncated code blocks).",
     }
     messages = [
         {
@@ -151,7 +198,7 @@ def _call_cloudnotes_assist(content: str, action: str) -> str:
         },
         {"role": "user", "content": f"Instruction: {directives[action]}\n\nNote Content:\n{content}"},
     ]
-    return chat_completion(messages, json_mode=False, temperature=0.2, max_tokens=1400).strip()
+    return chat_completion(messages, json_mode=False, temperature=0.2, max_tokens=2800).strip()
 
 
 # ---------------------------------------------------------------------------

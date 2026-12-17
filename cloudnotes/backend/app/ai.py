@@ -39,10 +39,10 @@ FORMAT_RULES = (
     "7. Inside the JSON string use real line breaks (escaped as \\n). Never output HTML."
 )
 ACTION_INSTRUCTIONS = {
-    "summarize": "Analyze the following note and generate a concise 3-5 bullet point Executive Summary with key highlights at the top.",
+    "summarize": "Analyze the following note and generate a concise 3-5 bullet point Executive Summary using ONLY facts explicitly stated in the note. Never invent causes, outcomes, or remediation steps not present in the note.",
     "polish": "Polish the following note for clarity, readability, and clean Markdown structure without altering the original meaning.",
     "action_items": "Extract all action items, tasks, and follow-ups from the following note into a structured markdown checklist (- [ ] task).",
-    "expand": "Expand the key concepts in this note with clear explanations, practical real-world examples, and helpful context.",
+    "expand": "Expand the key concepts in this note concisely with clear explanations and practical real-world examples, finishing all Markdown sections and code blocks cleanly.",
 }
 
 async def call_groq_with_meta(messages: list[dict], max_tokens: int = 1500, json_mode: bool = False) -> tuple[str, str | None]:
