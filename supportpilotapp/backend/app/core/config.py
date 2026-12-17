@@ -12,6 +12,11 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_api_key: str = ""
     llm_model: str = "openai/gpt-oss-120b"
+    judge_llm_base_url: str = "https://api.groq.com/openai/v1"
+    judge_llm_api_key: str = ""
+    judge_llm_model: str = "qwen/qwen3.8-27b"
+    judge_monitoring_enabled: bool = False
+    judge_sample_rate_pct: int = 0
     fallback_llm_base_url: str = ""
     fallback_llm_api_key: str = ""
     fallback_llm_model: str = ""
@@ -25,6 +30,7 @@ class Settings(BaseSettings):
     jwt_secret: str
     frontend_url: str = "http://localhost:5174"
     cloudnotes_frontend_url: str = "http://localhost:5173"
+    cloudnotes_backend_url: str = "http://localhost:8000"
     supabase_url: str = ""
     supabase_service_role_key: str = ""
     cors_origins: str = "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174,http://localhost:3000"

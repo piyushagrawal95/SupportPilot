@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_api_key: str = ""
     llm_model: str = "openai/gpt-oss-120b"
+    judge_llm_base_url: str = "https://api.groq.com/openai/v1"
+    judge_llm_api_key: str = ""
+    judge_llm_model: str = "qwen/qwen3.8-27b"
+    judge_monitoring_enabled: bool = False
+    judge_sample_rate_pct: int = 0
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
     db_pool_min_size: int = 1
     db_pool_max_size: int = 8

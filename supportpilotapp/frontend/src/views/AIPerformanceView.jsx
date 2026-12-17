@@ -9,11 +9,14 @@ import {
   ShieldAlert,
   ArrowRight,
   Flag,
+  FlaskConical,
 } from "lucide-react";
 import { api } from "../api";
 import { LoadingState } from "../components/ui";
+import LiveTestingDashboard from "../components/LiveTestingDashboard";
 
 export default function AIPerformanceView({ onSelectTicket }) {
+  const [sectionTab, setSectionTab] = useState("telemetry"); // telemetry | live_testing
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState("all");
@@ -34,7 +37,7 @@ export default function AIPerformanceView({ onSelectTicket }) {
     fetchPerformance(range);
   }, [range]);
 
-  if (loading || !data) {
+  if (sectionTab === "telemetry" && (loading || !data)) {
     return (
       <div className="p-8 flex items-center justify-center min-h-[50vh]">
         <LoadingState message="Analyzing AI performance — please wait a moment…" />
@@ -42,46 +45,82 @@ export default function AIPerformanceView({ onSelectTicket }) {
     );
   }
 
-  const aiOwn = data.ai_own_actions || { count: 0, total_dollars: 0 };
-  const approved = data.approved_actions || { count: 0, total_dollars: 0 };
-  const rejected = data.rejected_actions || { count: 0 };
-  const disagreementRate = data.disagreement_rate_pct || 0;
-  const flaggedCount = data.flagged_wrong_count || 0;
-  const avgTimeSeconds = data.average_resolution_seconds || 0;
+  const aiOwn = data?.ai_own_actions || { count: 0, total_dollars: 0 };
+  const approved = data?.approved_actions || { count: 0, total_dollars: 0 };
+  const rejected = data?.rejected_actions || { count: 0 };
+  const disagreementRate = data?.disagreement_rate_pct || 0;
+  const flaggedCount = data?.flagged_wrong_count || 0;
+  const avgTimeSeconds = data?.average_resolution_seconds || 0;
 
   return (
     <div className="p-8 space-y-8 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
-            <TrendingUp className="h-5 w-5 text-blue-600" />
-            <span>AI Governance & Trust Telemetry</span>
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Rigorous metrics measuring whether the AI can be trusted: human agreement rate, watching mode accuracy, payout breakdown, and hand-off reasons.
-          </p>
+      {/* Header & Section Tabs */}
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
+              <TrendingUp className="h-5 w-5 text-blue-600" />
+              <span>AI Governance, Evaluation &amp; Trust Telemetry</span>
+            </h1>
+            <p className="text-xs text-slate-500 mt-1">
+              Trust telemetry, LLM-as-a-Judge quality evaluation, offline calibration, and live end-to-end test execution.
+            </p>
+          </div>
+          {sectionTab === "telemetry" && (
+            <div className="inline-flex bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] text-xs font-semibold">
+              {[
+                { id: "all", label: "All Time" },
+                { id: "today", label: "Today" },
+                { id: "7d", label: "7 Days" },
+                { id: "30d", label: "30 Days" },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setRange(opt.id)}
+                  className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                    range === opt.id ? "bg-white text-[#635BFF] shadow-xs" : "text-[#64748B] hover:text-[#111827]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-        <div className="inline-flex bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] text-xs font-semibold">
-          {[
-            { id: "all", label: "All Time" },
-            { id: "today", label: "Today" },
-            { id: "7d", label: "7 Days" },
-            { id: "30d", label: "30 Days" },
-          ].map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setRange(opt.id)}
-              className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                range === opt.id ? "bg-white text-[#635BFF] shadow-xs" : "text-[#64748B] hover:text-[#111827]"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+
+        <div className="flex items-center gap-2 border-b border-[#E2E8F0] pb-1">
+          <button
+            type="button"
+            onClick={() => setSectionTab("telemetry")}
+            className={`px-4 py-2 rounded-t-xl text-xs font-semibold inline-flex items-center gap-2 border-b-2 transition cursor-pointer ${
+              sectionTab === "telemetry"
+                ? "border-[#635BFF] text-[#635BFF] bg-indigo-50/40"
+                : "border-transparent text-[#64748B] hover:text-[#111827]"
+            }`}
+          >
+            <TrendingUp className="h-3.5 w-3.5" />
+            <span>Trust &amp; Telemetry</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSectionTab("live_testing")}
+            className={`px-4 py-2 rounded-t-xl text-xs font-semibold inline-flex items-center gap-2 border-b-2 transition cursor-pointer ${
+              sectionTab === "live_testing"
+                ? "border-[#635BFF] text-[#635BFF] bg-indigo-50/40"
+                : "border-transparent text-[#64748B] hover:text-[#111827]"
+            }`}
+          >
+            <FlaskConical className="h-3.5 w-3.5" />
+            <span>Live Testing &amp; Evaluation</span>
+          </button>
         </div>
       </div>
+
+      {sectionTab === "live_testing" ? (
+        <LiveTestingDashboard />
+      ) : (
+        <>
 
       {/* Top 5 Metrics Cards (including Watching Mode Agreement) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -308,6 +347,8 @@ export default function AIPerformanceView({ onSelectTicket }) {
             ))}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

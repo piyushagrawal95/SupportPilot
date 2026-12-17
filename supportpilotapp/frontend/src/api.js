@@ -194,4 +194,36 @@ export const api = {
   runTests: () => apiRequest("/api/tests/run"),
   getTestCases: () => apiRequest("/api/tests/cases"),
   getDecisionLog: () => apiRequest("/api/decision-log"),
+
+  // LLM-as-a-Judge & Live Testing Dashboard
+  getEvaluationCatalog: () => apiRequest("/api/evaluation/catalog"),
+  getEvaluationSummary: () => apiRequest("/api/evaluation/summary"),
+  startLiveTestRun: (scope, selected_ids = null, source_run_id = null) =>
+    apiRequest("/api/evaluation/runs/start", {
+      method: "POST",
+      body: JSON.stringify({ scope, selected_ids, source_run_id }),
+    }),
+  getLiveTestRuns: (limit = 20) => apiRequest(`/api/evaluation/runs?limit=${limit}`),
+  getLiveTestRun: (runId) => apiRequest(`/api/evaluation/runs/${runId}`),
+  cancelLiveTestRun: (runId) =>
+    apiRequest(`/api/evaluation/runs/${runId}/cancel`, { method: "POST" }),
+  getLiveTestStreamUrl: (runId) => `${API_BASE}/api/evaluation/runs/${runId}/stream`,
+  getOfflineScenarios: () => apiRequest("/api/evaluation/offline/scenarios"),
+  runOfflineEvaluation: (use_live_judge = false, persist = true, offset = 0, limit = null) =>
+    apiRequest("/api/evaluation/offline/run", {
+      method: "POST",
+      timeoutMs: 180000,
+      body: JSON.stringify({ use_live_judge, persist, offset, limit }),
+    }),
+  getJudgeEvaluations: (limit = 100) => apiRequest(`/api/evaluation/evaluations?limit=${limit}`),
+  calibrateEvaluation: (evalId, human_label, human_notes = "") =>
+    apiRequest(`/api/evaluation/evaluations/${evalId}/calibrate`, {
+      method: "POST",
+      body: JSON.stringify({ human_label, human_notes }),
+    }),
+  updateJudgeMonitoring: (judge_monitoring_enabled, judge_sample_rate_pct) =>
+    apiRequest("/api/evaluation/monitoring", {
+      method: "PUT",
+      body: JSON.stringify({ judge_monitoring_enabled, judge_sample_rate_pct }),
+    }),
 };

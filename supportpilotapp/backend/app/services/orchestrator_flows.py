@@ -25,6 +25,17 @@ def _answer_general(
             with orch.pool.connection() as conn:
                 account_summary = orch.fetch_account_summary(conn, customer_ref)
         reply = orch.general_answer(text, history, account_summary)
+        try:
+            from app.services.judge import maybe_sample_supportpilot_answer
+            maybe_sample_supportpilot_answer(
+                customer_message=text,
+                response_text=reply,
+                account_info=account_summary,
+                history=history,
+                db_pool=orch.pool,
+            )
+        except Exception:
+            pass
     except Exception:
         orch.log.exception("general answer failed for ticket %s", ticket_id)
         reply = orch.replies.held(status, ticket_id) if status in orch.HELD else orch.replies.not_automatic_yet(ticket_id)

@@ -1,3 +1,4 @@
+import asyncio
 import html
 from typing import Literal
 
@@ -10,6 +11,7 @@ from app.auth import current_user
 from app.billing import get_billing_status
 from app.db import pool
 from app.ai import generate_note_from_ai, assist_existing_note
+from app.judge import maybe_sample_and_evaluate
 from app.rate_limit import check_ai_rate_limit
 
 router=APIRouter(prefix="/notes",tags=["notes"])
@@ -282,6 +284,19 @@ async def ai_generate_note(body: AIGenerateIn, user=Depends(current_user)):
     # Generate title, markdown body, and tags via AI
     generated = await generate_note_from_ai(body.prompt, body.style)
 
+    try:
+        asyncio.create_task(
+            run_in_threadpool(
+                maybe_sample_and_evaluate,
+                feature="generate_note_from_ai",
+                input_text=body.prompt,
+                output_text=f"# {generated.get('title', '')}\n{generated.get('body', '')}",
+                style_or_action=body.style,
+            )
+        )
+    except Exception:
+        pass
+
     if not body.auto_save:
         return generated
 
@@ -294,4 +309,16 @@ async def ai_assist_note(body: AIAssistIn, user=Depends(current_user)):
     pro = await run_in_threadpool(is_pro, user["id"])
     await run_in_threadpool(check_ai_rate_limit, str(user["id"]), pro=pro, kind="ai_assist")
     res = await assist_existing_note(body.content, body.action)
+    try:
+        asyncio.create_task(
+            run_in_threadpool(
+                maybe_sample_and_evaluate,
+                feature="assist_existing_note",
+                input_text=body.content,
+                output_text=res,
+                style_or_action=body.action,
+            )
+        )
+    except Exception:
+        pass
     return {"result": res, "action": body.action}

@@ -15,6 +15,7 @@ from app.api import (
     auth,
     chat,
     decision_log,
+    evaluation,
     live,
     overview,
     performance,
@@ -134,6 +135,7 @@ app.include_router(performance.router, prefix="/api")
 app.include_router(settings_api.router, prefix="/api")
 app.include_router(users.router, prefix="/api")
 app.include_router(test_suite.router, prefix="/api")
+app.include_router(evaluation.router, prefix="/api")
 app.include_router(decision_log.router, prefix="/api")
 app.include_router(security_ops.router, prefix="/api")
 
