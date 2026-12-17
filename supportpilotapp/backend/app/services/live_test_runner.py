@@ -881,8 +881,8 @@ def _test_security_headers_and_cors(step: Callable[[str], None]) -> dict[str, An
     missing_headers: list[str] = []
     with httpx.Client(timeout=20.0, follow_redirects=True) as client:
         for key, url in (
-            ("supportpilot_api", f"{urls['supportpilot_api'].rstrip('/')}/health"),
-            ("cloudnotes_api", f"{urls['cloudnotes_api'].rstrip('/')}/health"),
+            ("supportpilot_api", f"{urls['supportpilot_backend'].rstrip('/')}/health"),
+            ("cloudnotes_api", f"{urls['cloudnotes_backend'].rstrip('/')}/health"),
             ("supportpilot_frontend", urls["supportpilot_frontend"]),
             ("cloudnotes_frontend", urls["cloudnotes_frontend"]),
         ):
@@ -919,8 +919,8 @@ def _test_security_headers_and_cors(step: Callable[[str], None]) -> dict[str, An
 def _test_cross_app_contract_integration(step: Callable[[str], None]) -> dict[str, Any]:
     urls = _live_urls()
     step("Verifying cross-app CORS allowlist and unauthenticated auth boundary on live APIs")
-    sp_base = urls["supportpilot_api"].rstrip("/")
-    cn_base = urls["cloudnotes_api"].rstrip("/")
+    sp_base = urls["supportpilot_backend"].rstrip("/")
+    cn_base = urls["cloudnotes_backend"].rstrip("/")
     with httpx.Client(timeout=20.0) as client:
         r_cors = client.get(f"{sp_base}/health", headers={"Origin": urls["cloudnotes_frontend"].rstrip("/")})
         r_unauth_cn = client.post(f"{cn_base}/notes/ai-generate", json={"prompt": "test note", "style": "notes"})

@@ -51,3 +51,11 @@ def test_live_test_runner_new_scopes_exist():
     for scope in ("ai_behaviour", "security", "integration"):
         selected = live_test_runner.select_tests_for_scope(scope)
         assert len(selected) >= 3, f"Expected tests for scope={scope}"
+
+
+def test_live_runner_url_keys_match_helpers():
+    urls = live_test_runner._live_urls()
+    assert "supportpilot_backend" in urls
+    assert "cloudnotes_backend" in urls
+    assert "supportpilot_frontend" in urls
+    assert "cloudnotes_frontend" in urls
