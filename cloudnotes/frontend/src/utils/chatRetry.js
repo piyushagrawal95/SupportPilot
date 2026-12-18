@@ -26,7 +26,7 @@ export async function fetchChatWithColdStartRetry({
     } catch (err) {
       lastRes = null;
       lastErr = err;
-      if (!isTransientChatFailure(0, err)) {
+      if (!isTransientChatFailure(0 , err)) {
         return { res: null, err };
       }
     }
